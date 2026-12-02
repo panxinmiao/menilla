@@ -265,7 +265,7 @@ fn installed_stationary_unit_hover_refreshes_without_reanchoring() {
         f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
         f:SetScript("OnEvent", function()
             if event ~= "UNIT_NAME_UPDATE" or arg1 == "mouseover" then
-                table.insert(HoverTrace, event .. ":" .. UnitName("mouseover") .. ":"
+                table.insert(HoverTrace, event .. ":" .. (UnitName("mouseover") or "") .. ":"
                     .. (GameTooltipTextLeft1:GetText() or ""))
             end
         end)
@@ -324,6 +324,48 @@ fn installed_stationary_unit_hover_refreshes_without_reanchoring() {
         ]
     );
     assert_eq!(subtitle, "杂货商");
+    // Put a real mouse-enabled window over the NPC under the stationary cursor.
+    // Its OnEnter owns the item-style tooltip throughout the subsequent world picks.
+    let ui = client.session.world_ui.as_mut().unwrap();
+    ui.script
+        .hosted(&mut ui.host, |s| {
+            s.run(
+                r#"
+        HoverBag = CreateFrame("Frame", "HoverBag", UIParent)
+        HoverBag:SetAllPoints(UIParent)
+        HoverBag:SetFrameStrata("FULLSCREEN_DIALOG")
+        HoverBag:EnableMouse(true)
+        HoverBag:SetScript("OnEnter", function()
+            GameTooltip:SetOwner(this, "ANCHOR_NONE")
+            GameTooltip:SetText("Window item")
+            GameTooltip:Show()
+        end)
+    "#,
+            )
+        })
+        .unwrap();
+    step(&mut client, &mut engine, &mut elapsed);
+    let [x, y] = pixel.unwrap();
+    installed_world::record(
+        &mut client,
+        &mut engine,
+        [x, y],
+        WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(x as f64, y as f64),
+        },
+    );
+    for _ in 0..2 {
+        step(&mut client, &mut engine, &mut elapsed);
+        assert!(client.pointer.facts.hovered.is_none());
+        assert_eq!(tip(&client), (true, "Window item".into()));
+        let ui = client.session.world_ui.as_ref().unwrap();
+        assert!(ui.script.world_mouseover().is_none());
+        assert!(ui
+            .script
+            .eval::<bool>("return not not GameTooltip:IsOwned(HoverBag)")
+            .unwrap());
+    }
 }
 
 #[test]

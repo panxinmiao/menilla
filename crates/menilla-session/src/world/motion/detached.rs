@@ -114,17 +114,20 @@ impl DetachedMotion {
                 }
             }
         }
-        if let Some(world) = world {
-            component::derive_ground(self.guid, self.facts, false, m, &mut pose, world);
-        }
         let now_ms = now.saturating_duration_since(self.origin).as_secs_f64() * 1000.;
-        let effects = if m.spline.is_none() {
-            let effects = component::fire_due(self.guid, m, &mut pose, now_ms);
+        let mut effects = Vec::new();
+        if let Some(descent) = world.and_then(|w| {
+            component::derive_ground(self.guid, self.facts, false, m, &mut pose, now_ms as u64, w)
+        }) {
+            effects.push(MotionEffect::HardLanding {
+                guid: self.guid,
+                descent,
+            });
+        }
+        if m.spline.is_none() {
+            effects.extend(component::fire_due(self.guid, m, &mut pose, now_ms));
             component::extrapolate(self.guid, m, &mut pose, now_ms, delta, world);
-            effects
-        } else {
-            Vec::new()
-        };
+        }
         if let Some(world_pose) = m.rider.and_then(deck) {
             pose = world_pose;
             component::ground_deck_spline(m, &mut pose, world);

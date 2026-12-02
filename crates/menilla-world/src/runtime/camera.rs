@@ -188,6 +188,33 @@ impl Default for CameraRig {
         }
     }
 }
+/// The swim controller sees the same pivot target and liquid bands as the camera.
+#[derive(Clone, Copy, Debug)]
+pub struct SwimPitch {
+    pub aim: f32,
+    pivot_target: f32,
+    dive: bool,
+    surface: f32,
+    submerge: f32,
+}
+impl SwimPitch {
+    /// 0x50ec0b and 0x5104e2 use strict angle windows. A still mouse with
+    /// mouselook released only needs the water band at the pivot.
+    pub fn levels(&self, surface_y: Option<f32>, feet_y: f32, aim: Option<f32>) -> bool {
+        if !self.dive {
+            return false;
+        }
+        match camera_water::classify(surface_y, feet_y, self.pivot_target).0 {
+            camera_water::WaterBand::Surface => {
+                self.submerge > 0. && aim.is_none_or(|a| -self.submerge < a && a < 0.)
+            }
+            camera_water::WaterBand::Submerge => {
+                self.surface < 0. && aim.is_none_or(|a| 0. < a && a < -self.surface)
+            }
+            camera_water::WaterBand::Clear => false,
+        }
+    }
+}
 impl CameraRig {
     /// Consume the host's live CVar registry. Defaults and interpretation stay
     /// with the source controller, and both native and Web use the same path.
@@ -245,6 +272,9 @@ impl CameraRig {
         enabled!("cameraTerrainTilt", terrain_tilt);
         enabled!("cameraBobbing", bobbing);
         enabled!("cameraWaterCollision", water_collision);
+        enabled!("cameraDive", dive);
+        option!("cameraSurfacePitch", surface_pitch);
+        option!("cameraSubmergePitch", submerge_pitch);
         option!("cameraPivotDXMax", pivot_dx_max);
         option!("cameraPivotDYMin", pivot_dy_min);
         option!("cameraTargetSmoothSpeed", target_smooth_speed);
@@ -311,6 +341,15 @@ impl CameraRig {
     /// The source SetPitch handoff includes the current smart-pivot bias.
     pub fn movement_pitch(&self) -> f32 {
         self.pitch + self.smart_pivot.bias()
+    }
+    pub fn swim_pitch(&self) -> SwimPitch {
+        SwimPitch {
+            aim: self.movement_pitch(),
+            pivot_target: self.pivot.channel.probe().1,
+            dive: self.options.dive,
+            surface: self.options.surface_pitch.to_radians(),
+            submerge: self.options.submerge_pitch.to_radians(),
+        }
     }
     pub fn self_fade_alpha(&self) -> f32 {
         self.self_fade_alpha

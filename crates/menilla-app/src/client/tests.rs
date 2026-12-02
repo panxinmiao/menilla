@@ -801,12 +801,14 @@ fn installed_entry_opens_the_selected_map_without_verify_and_honors_a_server_anc
     #[derive(Clone, Copy)]
     enum Verify {
         Missing,
+        ReassignedGuid,
         BeforeCreate,
         AfterOtherCreate,
         AfterArrival,
     }
     for timing in [
         Verify::Missing,
+        Verify::ReassignedGuid,
         Verify::BeforeCreate,
         Verify::AfterOtherCreate,
         Verify::AfterArrival,
@@ -852,7 +854,13 @@ fn installed_entry_opens_the_selected_map_without_verify_and_honors_a_server_anc
         if matches!(timing, Verify::BeforeCreate | Verify::AfterOtherCreate) {
             send(verify());
         }
-        send(create(PLAYER, CORRECTED));
+        let active = if matches!(timing, Verify::ReassignedGuid) {
+            send(SessionEvent::ActivePlayerCreate(OTHER));
+            OTHER
+        } else {
+            PLAYER
+        };
+        send(create(active, CORRECTED));
         send(SessionEvent::ObjectUpdateEnd);
         if matches!(timing, Verify::AfterArrival) {
             send(verify());
@@ -875,11 +883,38 @@ fn installed_entry_opens_the_selected_map_without_verify_and_honors_a_server_anc
         let mut expected = match timing {
             Verify::BeforeCreate => vec![Edge::Load(1, CORRECTED)],
             Verify::AfterOtherCreate => vec![Edge::Load(1, PICK), Edge::Allocate(OTHER)],
-            Verify::Missing | Verify::AfterArrival => vec![Edge::Load(1, PICK)],
+            Verify::Missing | Verify::AfterArrival | Verify::ReassignedGuid => {
+                vec![Edge::Load(1, PICK)]
+            }
         };
-        expected.extend([Edge::Allocate(PLAYER), Edge::Arrive(PLAYER)]);
+        expected.extend([Edge::Allocate(active), Edge::Arrive(active)]);
         assert_eq!(entry.0, expected);
         assert!(session.arrived());
+        assert_eq!(session.objects().mover(), Some(active));
+        assert_eq!(
+            casting_integration_tests::lua::<u32>(&mut session, "return UnitHealth('player')"),
+            100,
+        );
+        if matches!(timing, Verify::ReassignedGuid) {
+            send(SessionEvent::PlayerName {
+                guid: active,
+                name: "Newbody".into(),
+                race: 1,
+                gender: 0,
+                class: 1,
+            });
+            send(SessionEvent::ClientControl { mover: active, allow_move: false });
+            let changed = session
+                .pump_with_world_host(Duration::from_millis(30), 0.01, &mut entry)
+                .unwrap();
+            assert!(changed.errors.is_empty(), "{:?}", changed.errors);
+            assert!(!session.controller().borrow().has_full_control());
+            // The literal "player" name uses the selected roster record. The same
+            // unit addressed by "target" reads its new GUID's network name cache.
+            let names: (String, String) = casting_integration_tests::lua(&mut session,
+                "TargetUnit('player'); assert(UnitIsUnit('player','target')); return UnitName('player'), (UnitName('target'))");
+            assert_eq!(names, ("Nativeprobe".into(), "Newbody".into()));
+        }
         if matches!(timing, Verify::AfterOtherCreate) {
             assert!(session.objects().object(OTHER).is_some());
         }
@@ -901,7 +936,7 @@ fn installed_entry_opens_the_selected_map_without_verify_and_honors_a_server_anc
         assert_eq!(
             session
                 .objects()
-                .object(PLAYER)
+                .object(active)
                 .unwrap()
                 .pose()
                 .unwrap()

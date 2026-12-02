@@ -537,6 +537,10 @@ pub(crate) const REGISTERED: &[Registered] = &[
     // origin to `surface + 2/9`. Ours: `benilla_world::collision::camera_filter` and
     // `player::camera_water`.
     same("cameraWaterCollision", "1"),
+    // The swim camera levels the mover in the pivot target's surface and submerged bands.
+    same("cameraDive", "1"), // 0x50be03
+    same("cameraSurfacePitch", "0.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be26
+    same("cameraSubmergePitch", "18.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be49
     // `cameraTerrainTilt` `[0xbe0fd4]` "0" (`0x50bcfd`), Follow Terrain: probe and staircase
     // `0x50d900`, arm `0x50dbc0`; ours is `player::camera_dynamics::TerrainTilt`.
     same("cameraTerrainTilt", "0"),

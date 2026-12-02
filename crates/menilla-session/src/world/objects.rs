@@ -610,6 +610,16 @@ impl ObjectWorld {
     ) -> Option<Vec<ObjectNotice>> {
         let mut out = Vec::new();
         match event {
+            SessionEvent::ActivePlayerCreate(guid) => {
+                // The 1.12 create handler changes the active GUID only on a lookup miss.
+                if self.self_guid != Some(*guid)
+                    && !self.live.contains_key(guid)
+                    && !self.released.contains_key(guid)
+                {
+                    self.self_guid = Some(*guid);
+                    self.active_player = None;
+                }
+            }
             SessionEvent::ObjectCreate {
                 guid,
                 kind,

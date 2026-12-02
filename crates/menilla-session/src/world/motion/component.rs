@@ -21,14 +21,34 @@ impl GroundFacts {
         })
     }
 }
+/// The remote mover owns the fall across changes to the published collision world.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum GroundState {
+    Standing,
+    Walking {
+        path: (u32, Instant),
+        at: [f32; 3],
+    },
+    Flying,
+    Swimming,
+    Falling {
+        seat: f32,
+        position: [f32; 3],
+        elapsed_ms: u32,
+        last_ms: u64,
+    },
+}
+
 pub(super) fn derive_ground(
     guid: u64,
     facts: GroundFacts,
     active_mover: bool,
     m: &mut ObjectMotion,
     p: &mut ObjectPose,
+    now_ms: u64,
     world: &dyn MotionWorld,
-) {
+) -> Option<f32> {
+    let from_block = std::mem::take(&mut m.from_block);
     let self_moving = m
         .remote
         .as_ref()
@@ -37,36 +57,124 @@ pub(super) fn derive_ground(
         && !(self_moving && m.spline.is_none())
         && match facts.kind {
             EntityKind::Unit => true,
-            EntityKind::Player => m.spline.is_some() || m.ground_derived,
+            EntityKind::Player => m.spline.is_some() || m.ground_state.is_some(),
             _ => false,
         };
     if !derived {
-        return;
+        return None;
     }
-    let request = GroundRequest {
+    let mut request = GroundRequest {
         guid,
         position: p.position,
         flags: m.flags(),
         spline: m.spline.as_ref().map(|s| (s.id, s.start)),
+        walk_from: None,
         unit_flags: facts.unit_flags,
         native_display: facts.native_display,
         rendered_display: facts.rendered_display,
         scale: m.scale(),
+        pitch: m.remote.as_ref().map_or(0., |r| r.pitch),
     };
     if let Some(swimming) = world.swimming(&request, m.derived_swimming) {
         m.derived_swimming = swimming;
+        request.flags = m.flags();
     }
-    if m.flags() & move_flags::SWIMMING != 0
-        || m.spline
-            .as_ref()
-            .is_some_and(|s| !s.grounded || s.deck.is_some())
-    {
-        return;
+    if let Some(spline) = &m.spline {
+        if !spline.grounded {
+            m.ground_state = Some(GroundState::Flying);
+            return None;
+        }
+        if spline.deck.is_some() {
+            return None;
+        }
     }
-    if let Some(z) = world.ground(&request) {
-        p.position[2] = z;
-        m.ground_derived = true;
+    if m.derived_swimming {
+        if m.ground_state.is_some() {
+            m.ground_state = Some(GroundState::Swimming);
+        }
+        return None;
     }
+    if let Some(path) = request.spline {
+        if let Some(GroundState::Walking { path: previous, at }) = m.ground_state {
+            if previous == path {
+                request.walk_from = Some(at);
+            }
+        }
+        if let Some(z) = world.ground(&request) {
+            p.position[2] = z;
+        }
+        m.ground_state = Some(GroundState::Walking {
+            path,
+            at: p.position,
+        });
+        return None;
+    }
+    let starts = from_block
+        || matches!(
+            m.ground_state,
+            Some(GroundState::Swimming | GroundState::Flying)
+        );
+    if !starts {
+        match m.ground_state {
+            Some(GroundState::Walking { path, at }) => {
+                // Take the final swept step unless the endpoint snaps by at least three yards.
+                request.spline = Some(path);
+                request.walk_from = Some(at);
+                if let Some(z) = world
+                    .ground(&request)
+                    .filter(|z| (z - p.position[2]).powi(2) < 9.)
+                {
+                    p.position[2] = z;
+                }
+            }
+            Some(GroundState::Falling {
+                seat,
+                position,
+                elapsed_ms,
+                last_ms,
+            }) if position == p.position => {
+                let window = now_ms.saturating_sub(last_ms).min(250) as u32;
+                let elapsed = elapsed_ms.saturating_add(window);
+                let feather = request.flags & move_flags::SAFE_FALL != 0;
+                let next = (seat - remote::fall_drop(0., elapsed, feather)).min(position[2]);
+                let elapsed_ms = match world.idle_floor(&request, next) {
+                    FallSurface::Unready => elapsed_ms,
+                    FallSurface::Clear => {
+                        p.position[2] = next;
+                        elapsed
+                    }
+                    FallSurface::Contact(z) => {
+                        p.position[2] = z;
+                        m.ground_state = Some(GroundState::Standing);
+                        return Some(seat - z);
+                    }
+                };
+                m.ground_state = Some(GroundState::Falling {
+                    seat,
+                    position: p.position,
+                    elapsed_ms,
+                    last_ms: now_ms,
+                });
+                return None;
+            }
+            _ => {}
+        }
+    }
+    const REFUSED: u32 =
+        move_flags::SWIMMING | move_flags::FALLING | move_flags::ROOT | move_flags::FIXED_Z;
+    m.ground_state = Some(
+        if starts && m.rider.is_none() && request.flags & REFUSED == 0 {
+            GroundState::Falling {
+                seat: p.position[2],
+                position: p.position,
+                elapsed_ms: 0,
+                last_ms: now_ms,
+            }
+        } else {
+            GroundState::Standing
+        },
+    );
+    None
 }
 
 /// The pinned transport::ground_deck_riders pass replaces only the composed
@@ -325,6 +433,27 @@ impl ObjectMotion {
                         },
                 )
             }
+        };
+        let (flags, vertical_speed) = if let (None, Some(GroundState::Falling { elapsed_ms, .. })) =
+            (&m.spline, m.ground_state)
+        {
+            let feather = flags & move_flags::SAFE_FALL != 0;
+            let far = if elapsed_ms >= 500 && !feather {
+                move_flags::FALLING_FAR
+            } else {
+                0
+            };
+            let terminal = if feather {
+                menilla_movement::mover::FEATHER_TERMINAL_VELOCITY
+            } else {
+                menilla_movement::TERMINAL_FALL_SPEED
+            };
+            (
+                flags | move_flags::FALLING | far,
+                -(menilla_movement::GRAVITY * elapsed_ms as f32 * 0.001).min(terminal),
+            )
+        } else {
+            (flags, vertical_speed)
         };
         AnimationMotion {
             speed,

@@ -28,7 +28,6 @@ pub(super) struct FloatingNames {
     labels: BTreeMap<(u64, u64), Label>,
     presented: BTreeSet<u64>,
     font: Option<(u64, u64, u32)>,
-    font_path: String,
     scene: Option<SceneHandle>,
     time: Option<f64>,
 }
@@ -232,12 +231,7 @@ impl FloatingNames {
             ui.font_atlas.dpi().to_bits(),
         );
         let scene = world.client_actor_scene_handle();
-        if self.font.map(|(vm, _, _)| vm) != Some(font.0) {
-            // Fonts.xml supplies the installation's unit-name face. In zhCN
-            // FZLBJW carries glyphs absent from the default Friz Quadrata.
-            self.font_path = ui.script.global_text("UNIT_NAME_FONT");
-        }
-        let font_path = (!self.font_path.is_empty()).then_some(self.font_path.as_str());
+        let font_path = session.unit_name_font.as_deref();
         if self.font != Some(font) || self.scene != Some(scene) {
             self.labels.clear();
             self.font = Some(font);

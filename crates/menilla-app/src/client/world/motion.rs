@@ -9,7 +9,7 @@ use menilla_movement::{
     liquid_world::LiquidSubject, mover, BodyGeometry, BodyWorld, Capsule, Vec3,
 };
 use menilla_session::world::{
-    motion::{move_flags as f, GroundRequest, MotionStep, MotionWorld},
+    motion::{move_flags as f, FallSurface, GroundRequest, MotionStep, MotionWorld},
     ObjectNotice, ObjectRecord,
 };
 use std::{
@@ -19,6 +19,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+// The remote mover's world class and optional liquid facets (0x63162e).
+const UNIT_MOVER_CLASS: u32 = 0x10_2111;
+const WATER_WALK_CLASS: u32 = 0x3_0000;
+const FOOT_BAND: f32 = mover::CAPSULE_RADIUS * menilla_movement::STEP_SLOPE_RATIO + 1. / 36.;
 
 #[derive(Clone, Copy)]
 struct GroundMemo {
@@ -210,10 +215,12 @@ impl BodyMotionWorld {
             position,
             flags: r.motion.flags(),
             spline: r.motion.spline().map(|s| (s.id, s.start)),
+            walk_from: None,
             unit_flags: r.fields.unit_flags(),
             native_display: display(r.fields.unit_native_displayid()),
             rendered_display: display(r.fields.unit_displayid()),
             scale: r.motion.scale(),
+            pitch: r.pose().map_or(0., |pose| pose.pitch),
         }
     }
     pub fn observe(&self, notice: &ObjectNotice) {
@@ -322,6 +329,44 @@ impl MotionWorld for BodyMotionWorld {
         let origin = menilla_assets::wow_to_myth(position) + myth::prelude::Vec3::Y * 2.5;
         self.ground.as_ref()?.cast_down(origin, 6.5)
     }
+    fn idle_floor(&self, r: &GroundRequest, next_z: f32) -> FallSurface {
+        let previous = r.position[2];
+        let drop = previous - next_z;
+        let reach = if r.flags & f::HOVER != 0 {
+            mover::HOVER_HEIGHT
+        } else {
+            0.
+        };
+        let water_walking =
+            r.flags & f::WATER_WALKING != 0 && r.pitch > mover::WATER_WALK_PITCH_FLOOR;
+        let class = UNIT_MOVER_CLASS | if water_walking { WATER_WALK_CLASS } else { 0 };
+        let (lo, hi) =
+            mover::swept_xy_wow(r.position, [0., 0., -drop], mover::Sweep::Fall { drop });
+        if !self.body.gather_ready(
+            [lo[0], lo[1], next_z - reach],
+            [hi[0], hi[1], previous + mover::CAPSULE_HEIGHT],
+            class,
+        ) {
+            return FallSurface::Unready;
+        }
+        let origin = menilla_assets::wow_to_myth(r.position) + myth::prelude::Vec3::Y * FOOT_BAND;
+        let floor = self
+            .ground
+            .as_ref()
+            .and_then(|ground| ground.cast_down(origin, FOOT_BAND + drop + reach));
+        let water = water_walking
+            .then(|| self.surface(r.guid, self.local(r.position), self.height(r)))
+            .flatten()
+            .map(|z| z + self.geometry.liquids.origin()[1])
+            .filter(|z| *z >= next_z - reach && *z <= previous);
+        floor
+            .into_iter()
+            .chain(water)
+            .reduce(f32::max)
+            .map_or(FallSurface::Clear, |z| {
+                FallSurface::Contact((z + reach).min(previous))
+            })
+    }
     fn ground(&self, r: &GroundRequest) -> Option<f32> {
         let p = self.local(r.position);
         let xz = [p.x, p.z];
@@ -331,20 +376,19 @@ impl MotionWorld for BodyMotionWorld {
             .map_or(p.y, |c| c.seat);
         let flags = r.flags
             & (f::HOVER | f::WATER_WALKING | f::ROOT | f::SAFE_FALL | f::WALK_MODE | f::SWIMMING);
-        if let Some(c) =
-            previous.filter(|c| c.hit && c.xz == xz && c.written == p.y && c.flags == flags)
-        {
+        if let Some(c) = previous.filter(|c| {
+            c.hit && c.path == r.spline && c.xz == xz && c.written == p.y && c.flags == flags
+        }) {
             return Some(c.written + self.geometry.liquids.origin()[1]);
         }
-        let water = (flags & f::WATER_WALKING != 0)
+        let water = (flags & f::WATER_WALKING != 0 && r.pitch > mover::WATER_WALK_PITCH_FLOOR)
             .then(|| self.surface(r.guid, p, self.height(r)))
             .flatten();
         let hover = flags & f::HOVER != 0;
-        let continuing = previous.filter(|c| r.spline.is_some() && c.path == r.spline);
-        let (written, hit) = if let Some(c) = continuing {
+        let (written, hit) = if let Some(at) = r.walk_from {
             let half = Vec3::Y * (mover::CAPSULE_HEIGHT * 0.5);
-            let from = Vec3::new(c.xz[0], c.written, c.xz[1]) + half;
-            let velocity = Vec3::new(xz[0] - c.xz[0], 0., xz[1] - c.xz[1]);
+            let from = self.local(at) + half;
+            let velocity = Vec3::new(xz[0] - from.x, 0., xz[1] - from.z);
             let g = mover::grounded_step(
                 &self.body,
                 &self.capsule,
@@ -367,20 +411,20 @@ impl MotionWorld for BodyMotionWorld {
                 g.ground.is_some(),
             )
         } else {
-            // Exact source body-ray audience, 1/36 yd up and four yards down.
+            // A new path starts at the seat. A floor inside the bevel already touches the foot.
             // SourceGroundQuery includes authored M2 physical hulls supplied by
             // WorldView, not camera faces or opaque render triangles.
             let origin = self.geometry.liquids.origin();
             let at = myth::prelude::Vec3::new(
                 p.x + origin[0],
-                seat + origin[1] + 1. / 36.,
+                seat + origin[1] + FOOT_BAND,
                 p.z + origin[2],
             );
             let floor = self
                 .ground
                 .as_ref()
-                .and_then(|ground| ground.cast_down(at, 4. + 1. / 36.))
-                .map(|z| z - origin[1]);
+                .and_then(|ground| ground.cast_down(at, 4. + FOOT_BAND))
+                .map(|z| (z - origin[1]).min(seat));
             let mut y = floor.unwrap_or(seat);
             if let Some(w) = water {
                 y = y.max(w);
@@ -442,6 +486,107 @@ mod retirement_tests {
         assert_eq!(world.deck_ground([-0.25, -0.25, 12.]), Some(10.));
         assert_eq!(world.deck_ground([-0.25, -0.25, 14.125]), None);
         assert_eq!(world.deck_ground([-2., -2., 5.]), None);
+    }
+
+    #[test]
+    fn installed_thelsamar_inn_supports_walkers_and_stops_falling_units_at_the_sill() {
+        use benilla_formats::environment::{PlacementId, RegionEnvironment};
+        use menilla_assets::{environment_extract, scene};
+        let data = benilla_formats::wow_data_or_skip!();
+        let mut chain = benilla_formats::open_chain(&data).unwrap();
+        let at = [-5367., -2961., 327.];
+        let (tx, ty) = benilla_formats::world_to_tile(at[0], at[1]);
+        let tile = benilla_formats::load_tile_mesh(&mut chain, "Azeroth", tx, ty).unwrap();
+        let inn = tile
+            .wmos
+            .iter()
+            .find(|w| w.model.to_ascii_lowercase().ends_with("wet_inn.wmo"))
+            .unwrap();
+        let model = scene::PreparedWmo::read(&mut chain, &inn.model).unwrap();
+        let environment = Arc::new(RegionEnvironment {
+            wmo_models: vec![model.environment],
+            wmo_placements: vec![environment_extract::placement(
+                PlacementId(inn.unique_id.into()),
+                0,
+                inn.name_set,
+                inn.position,
+                inn.rotation,
+            )],
+            ..Default::default()
+        });
+        let origin = menilla_assets::wow_to_myth(at);
+        let geometry =
+            scene::movement::prepare_geometry(&environment, origin.to_array(), true, []).unwrap();
+        let mut world = BodyMotionWorld::test_geometry(geometry);
+        world.ground = Some(Arc::new(SourceGroundQuery::new(environment)));
+        let request = GroundRequest {
+            guid: 2,
+            position: at,
+            flags: 0,
+            spline: None,
+            walk_from: None,
+            unit_flags: 0,
+            native_display: None,
+            rendered_display: None,
+            scale: 1.,
+            pitch: 0.,
+        };
+        let FallSurface::Contact(floor) = world.idle_floor(&request, 325.) else {
+            panic!("missing authored WMO floor below the Thelsamar inn door");
+        };
+        assert!((326.3..326.7).contains(&floor), "outside floor at {floor}");
+        let hovering = GroundRequest {
+            flags: f::HOVER,
+            position: [at[0], at[1], 329.],
+            ..request
+        };
+        assert_eq!(
+            world.idle_floor(&hovering, 327.),
+            FallSurface::Contact(floor + mover::HOVER_HEIGHT)
+        );
+        let half = Vec3::Y * (mover::CAPSULE_HEIGHT * 0.5);
+        let drop = world
+            .body
+            .cast_mover(&world.capsule, half, Vec3::NEG_Y * 2., mover::SKIN_WIDTH)
+            .unwrap();
+        let mut center = half - Vec3::Y * drop.distance;
+        let mut support = mover::Support::default();
+        let mut top = floor;
+        for _ in 0..60 {
+            let g = mover::grounded_step(
+                &world.body,
+                &world.capsule,
+                center,
+                Vec3::X * 7.,
+                Duration::from_secs_f32(1. / 60.),
+                support,
+            );
+            center = g.center - Vec3::Y * g.unsupported.unwrap_or(0.);
+            support.steep = g.steep_support;
+            top = top.max(center.y - half.y + at[2]);
+        }
+        assert!(
+            top > 326.7 && center.x > 4.,
+            "inn sill blocked the mover at {center:?}, highest foot {top}"
+        );
+
+        // Before the new static hull publication, only falls intersecting the MODF box hang.
+        let readiness = menilla_movement::GatherReadiness::default();
+        world.body = Arc::new(
+            BodyWorld::new(world.geometry())
+                .unwrap()
+                .with_gather_readiness(readiness.clone(), readiness.generation()),
+        );
+        readiness.admit_tile((tx, ty), vec![(inn.unique_id, inn.bounds)], Vec::new());
+        assert_eq!(world.idle_floor(&request, 325.), FallSurface::Unready);
+        let above = GroundRequest {
+            position: [at[0], at[1], inn.bounds[1][2] + 10.],
+            ..request
+        };
+        assert_eq!(
+            world.idle_floor(&above, above.position[2] - 1.),
+            FallSurface::Clear
+        );
     }
 
     #[test]

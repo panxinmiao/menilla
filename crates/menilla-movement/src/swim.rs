@@ -24,7 +24,7 @@ impl Default for SwimSpeeds {
         }
     }
 }
-const PITCH_CLAMP: f32 = 89. * std::f32::consts::PI / 180.;
+pub const PITCH_CLAMP: f32 = 89. * std::f32::consts::PI / 180.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Control {
@@ -154,12 +154,18 @@ pub fn breach_step(
     player.pos = out.position - half;
     outcome(false, true, false)
 }
-fn cap_redirect(input: Vec3, cap: f32) -> (Vec3, Option<f32>) {
+fn cap_redirect(input: Vec3, cap: f32, heading: Vec3) -> (Vec3, Option<f32>) {
     if input.y <= 0. || input.y <= cap {
         return (input, None);
     }
     let speed = input.length();
-    let level = Vec3::new(input.x, 0., input.z).normalize_or_zero();
+    // At the pitch clamp cos(π/2) rounds slightly negative in f32.
+    let level = Vec3::new(input.x, 0., input.z);
+    let level = if level.length() > speed * 1.0e-4 {
+        level.normalize()
+    } else {
+        heading
+    };
     let level_speed = (speed * speed - cap * cap).max(0.).sqrt();
     (
         level * level_speed + Vec3::Y * cap,
@@ -203,7 +209,8 @@ pub fn drive_step(
     } else {
         f32::INFINITY
     };
-    let (velocity, pitch) = cap_redirect(stroke, cap);
+    let heading = (basis.0 * amounts.0 + basis.1 * amounts.1).normalize_or_zero();
+    let (velocity, pitch) = cap_redirect(stroke, cap, heading);
     let out = world.slide_mover(
         capsule,
         center,
@@ -314,7 +321,7 @@ mod tests {
         let capsule = Capsule::player();
         let mut player = MoverState {
             pos: Vec3::new(0., 5. - enter_depth(CAPSULE_HEIGHT), 0.),
-            mover_pitch: std::f32::consts::FRAC_PI_4,
+            mover_pitch: std::f32::consts::FRAC_PI_2,
             swimming: true,
             ..Default::default()
         };
@@ -336,7 +343,7 @@ mod tests {
         );
         assert!(!out.gated);
         assert!((player.pos.y - before.y).abs() < 1e-5);
-        assert!((player.pos.distance(before) - SWIM_SPEED * dt).abs() < 1e-5);
+        assert!((player.pos - before - Vec3::NEG_Z * SWIM_SPEED * dt).length() < 1e-5);
         assert_eq!(state.pitch, 0.);
         let before = player.pos;
         drive_step(

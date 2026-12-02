@@ -59,6 +59,9 @@ pub struct CameraOptions {
     /// admits the pivot floor and cap block (`0x50e629`, [`super::camera_water`]). Neither works
     /// alone: that block lifts the sweep origin to `surface + 2/9`, clear of the solid waterline.
     pub water_collision: bool,
+    pub dive: bool,
+    pub surface_pitch: f32,
+    pub submerge_pitch: f32,
 }
 
 impl Default for CameraOptions {
@@ -66,6 +69,9 @@ impl Default for CameraOptions {
         Self {
             pivot: true,
             water_collision: true,
+            dive: true,
+            surface_pitch: 0.,
+            submerge_pitch: 18.,
             pivot_dx_max: PIVOT_DX_MAX_DEFAULT,
             pivot_dy_min: PIVOT_DY_MIN_DEFAULT,
             target_smooth_speed: TARGET_SMOOTH_SPEED_DEFAULT,

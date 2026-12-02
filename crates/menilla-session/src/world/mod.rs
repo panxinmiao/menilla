@@ -66,6 +66,7 @@ pub fn ends_its_packet(event: &SessionEvent) -> bool {
     !matches!(
         event,
         SessionEvent::SavedAnswer { .. }
+            | SessionEvent::ActivePlayerCreate(_)
             | SessionEvent::ObjectCreate { .. }
             | SessionEvent::ItemCreate { .. }
             | SessionEvent::ObjectValues { .. }

@@ -800,13 +800,12 @@ impl Client {
                         reset: false,
                     });
             }
-            if enabled && ((right && delta != Vec2::ZERO) || both_rise) {
-                crate::client::control::MouseHandoff {
-                    facing: Some(self.camera.rig().facing_yaw()),
-                    pitch: Some(self.camera.rig().movement_pitch()),
-                }
-            } else {
-                Default::default()
+            let handoff = enabled && ((right && delta != Vec2::ZERO) || both_rise);
+            let rig = self.camera.rig();
+            crate::client::control::MouseHandoff {
+                camera: Some(rig.swim_pitch()),
+                facing: handoff.then(|| rig.facing_yaw()),
+                pitch: handoff.then(|| rig.movement_pitch()),
             }
         };
         self.was_focused = focused;

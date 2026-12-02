@@ -50,6 +50,31 @@ fn entry_holds_world_packets_until_the_actual_load_and_end_flushes_in_order() {
     assert!(!hold.holding());
 }
 #[test]
+fn self_flag_changes_the_player_only_on_a_lookup_miss_before_its_create() {
+    let mut world = ObjectWorld::default();
+    world.begin(7);
+    world.apply(&create(7, 100));
+    world.apply(&create(8, 70));
+    world.apply(&SessionEvent::ObjectUpdateEnd);
+    let held = SessionEvent::ActivePlayerCreate(8);
+    assert!(!ends_its_packet(&held));
+    world.apply(&held);
+    assert_eq!(world.self_guid(), Some(7));
+    world.apply(&SessionEvent::ObjectsRemoved(vec![8]));
+    assert!(world.released(8).is_some());
+    world.apply(&held);
+    assert_eq!(world.active_player(), Some(7));
+    world.apply(&SessionEvent::ActivePlayerCreate(9));
+    assert_eq!(world.self_guid(), Some(9));
+    assert_eq!(world.active_player(), None);
+    assert!(world.object(7).is_some());
+    world.apply(&create(9, 90));
+    assert_eq!(world.active_player(), Some(9));
+    let notices = world.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+    assert!(notices.contains(&ObjectNotice::SelfArrival(9)));
+}
+
+#[test]
 fn notify_uses_the_last_write_copy_and_release_preserves_fields_until_reactivation() {
     let mut world = ObjectWorld::default();
     world.begin(7);

@@ -87,6 +87,10 @@ pub trait MotionWorld {
     fn ground(&self, _request: &GroundRequest) -> Option<f32> {
         None
     }
+    /// Query the swept fall volume. Missing collision pauses the mover clock.
+    fn idle_floor(&self, _request: &GroundRequest, _next_z: f32) -> FallSurface {
+        FallSurface::Unready
+    }
     /// Source body trace beneath a composed deck rider, in absolute WoW coordinates.
     fn deck_ground(&self, _position: [f32; 3]) -> Option<f32> {
         None
@@ -101,16 +105,26 @@ pub struct MotionStep {
     pub dt: Duration,
     pub airborne: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FallSurface {
+    Unready,
+    Clear,
+    Contact(f32),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct GroundRequest {
     pub guid: u64,
     pub position: [f32; 3],
     pub flags: u32,
     pub spline: Option<(u32, Instant)>,
+    /// The last ground step on this path, in absolute WoW coordinates.
+    pub walk_from: Option<[f32; 3]>,
     pub unit_flags: u32,
     pub native_display: Option<u32>,
     pub rendered_display: Option<u32>,
     pub scale: f32,
+    pub pitch: f32,
 }
 /// Effects whose original animation/control owners execute after the handler.
 /// They are never turned into invented UI state or automatic network acks.
@@ -133,7 +147,8 @@ pub struct ObjectMotion {
     remote: Option<RemoteMotion>,
     pitch: f32,
     bank: f32,
-    ground_derived: bool,
+    ground_state: Option<component::GroundState>,
+    from_block: bool,
     placement_rotation: Option<[f32; 4]>,
     derived_swimming: bool,
     transport_armed: bool,
@@ -209,6 +224,7 @@ impl ObjectMotion {
         }
     }
     pub(super) fn one_off_pose(&mut self, orientation: f32) {
+        self.from_block = true;
         self.pitch = 0.;
         self.bank = 0.;
         if self.placement_rotation.is_some() {
@@ -222,7 +238,8 @@ impl ObjectMotion {
         self.spline = None;
         self.held_spline = false;
         self.stopped = None;
-        self.ground_derived = false;
+        self.ground_state = None;
+        self.from_block = false;
         self.derived_swimming = false;
         self.transport_armed = false;
         self.controlled = None;
@@ -382,6 +399,7 @@ impl ObjectWorld {
         // and the source movement companions that their block actually supplies.
         let motion = &mut record.motion;
         motion.render_scale = Some(*scale);
+        motion.from_block = unit;
         if *kind == EntityKind::GameObject && motion.placement_rotation.is_none() {
             let q = record
                 .fields
@@ -640,7 +658,8 @@ impl ObjectWorld {
         let forced = r.motion.held_spline;
         r.motion.spline = None;
         r.motion.held_spline = false;
-        r.motion.ground_derived = false;
+        r.motion.ground_state = None;
+        r.motion.from_block = false;
         r.motion.derived_swimming = false;
         let rm = r.motion.remote.get_or_insert_with(|| RemoteMotion {
             flags: 0,
@@ -913,14 +932,18 @@ impl ObjectWorld {
                 let Some(facts) = component::GroundFacts::from_record(r) else {
                     continue;
                 };
-                component::derive_ground(
+                let landed = component::derive_ground(
                     guid,
                     facts,
                     own == Some(guid),
                     &mut r.motion,
                     &mut pose,
+                    now_ms as u64,
                     world,
                 );
+                if let Some(descent) = landed {
+                    self.motion_effects.push(MotionEffect::HardLanding { guid, descent });
+                }
                 r.write_pose(pose);
             }
         }

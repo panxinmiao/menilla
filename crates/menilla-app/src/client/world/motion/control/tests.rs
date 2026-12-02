@@ -390,7 +390,7 @@ fn deck_relative_movement_tail_tracks_mover_and_clears_on_teleport() {
         },
         MouseHandoff {
             facing: Some(1.2),
-            pitch: None,
+            ..Default::default()
         },
         false,
         Some(load),
@@ -900,4 +900,81 @@ fn post_stream_settle_acknowledges_this_publication_without_another_physics_step
         c.post_stream_settle,
         "host scheduling policy survives a session reset"
     );
+}
+
+#[test]
+fn native_surface_swimmer_levels_after_pitch_key_release_and_obeys_camera_dive() {
+    use benilla_formats::{
+        environment::{AdtLiquid, RegionEnvironment},
+        LiquidKind, LiquidMesh,
+    };
+    use menilla_world::runtime::camera::{CameraRig, CameraSubject, EmptyCollision};
+
+    let source = RegionEnvironment {
+        adt_liquids: vec![AdtLiquid {
+            source_path: "surface-swim.adt".into(),
+            mesh: LiquidMesh {
+                grid: [2, 2],
+                wet: vec![true],
+                shared: vec![false],
+                positions: vec![[-4., -4., 2.], [4., -4., 2.], [-4., 4., 2.], [4., 4., 2.]],
+                uvs: vec![[0.; 2]; 4],
+                depths: vec![1.; 4],
+                indices: vec![0, 1, 2, 2, 1, 3],
+                sound_nibble: 0,
+                material_id: None,
+                kind: LiquidKind::Still,
+            },
+        }],
+        ..Default::default()
+    };
+    let mut geometry = menilla_movement::BodyGeometry::flat_floor(64.);
+    geometry.liquids = menilla_movement::liquid_world::LiquidWorld::prepare(&source, [0.; 3]);
+    let world = BodyMotionWorld::test_geometry(geometry);
+    let (mut c, mut w, tx, _) = setup();
+    let mut camera = CameraRig::default();
+    camera.update_subject(
+        CameraSubject {
+            feet: Default::default(),
+            pivot_height: Some(2.),
+            movement: Default::default(),
+            nearclip: 0.1,
+            surface_y: Some(2.),
+        },
+        0.016,
+        &EmptyCollision,
+    );
+    let mut time = 1.;
+    let mut run = |c: &mut SelfController, w: &mut ObjectWorld, camera: &CameraRig| {
+        time += 0.016;
+        c.frame(
+            w,
+            Some(&world),
+            &tx,
+            ControlClock {
+                now_secs: time,
+                delta: Duration::from_millis(16),
+            },
+            MouseHandoff {
+                camera: Some(camera.swim_pitch()),
+                ..Default::default()
+            },
+            false,
+            Some(loaded()),
+        );
+    };
+    run(&mut c, &mut w, &camera);
+    run(&mut c, &mut w, &camera);
+    assert!(c.mover.swimming);
+    c.mover.mover_pitch = -0.5;
+    c.input(BindingInput::Start(HeldInput::PitchDown), &w, &tx);
+    run(&mut c, &mut w, &camera);
+    assert!(c.mover.mover_pitch < -0.5);
+    c.input(BindingInput::Stop(HeldInput::PitchDown), &w, &tx);
+    camera.sync_cvars(&|key| (key == "cameraDive").then(|| "0".into()));
+    run(&mut c, &mut w, &camera);
+    assert!(c.mover.mover_pitch < -0.5);
+    camera.sync_cvars(&|key| (key == "cameraDive").then(|| "1".into()));
+    run(&mut c, &mut w, &camera);
+    assert_eq!(c.mover.mover_pitch, 0.);
 }

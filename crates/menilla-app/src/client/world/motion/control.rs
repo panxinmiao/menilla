@@ -40,6 +40,7 @@ pub struct ControlClock {
 mod tests;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MouseHandoff {
+    pub camera: Option<menilla_world::runtime::camera::SwimPitch>,
     pub facing: Option<f32>,
     pub pitch: Option<f32>,
 }
@@ -776,6 +777,10 @@ impl SelfController {
         self.reseat = true;
         out
     }
+    pub(crate) fn set_self_guid(&mut self, guid: u64) {
+        self.self_guid = Some(guid);
+    }
+
     pub fn observe(&mut self, event: &SessionEvent) -> ControlOutput {
         let mut out = ControlOutput {
             handled: true,
@@ -783,7 +788,7 @@ impl SelfController {
         };
         match event {
             SessionEvent::Connected { self_guid, .. } => {
-                self.self_guid = Some(*self_guid);
+                self.set_self_guid(*self_guid);
             }
             SessionEvent::ClientControl { mover, allow_move } => {
                 let current = self.foreign.or(self.self_guid);
@@ -1886,8 +1891,27 @@ impl SelfController {
             pitch_integrating,
             dt,
         );
+        let surface_at_camera = if far_sight { None } else { surface };
+        let drunk = record.fields.player_drunk_byte().is_some_and(|b| b > 0);
         if let Some(pitch) = mouse.pitch.filter(|_| may_turn && stand == 0) {
-            swim::hand_off_pitch(&mut self.mover, &mut self.swim, pitch);
+            let pitch = pitch.clamp(-swim::PITCH_CLAMP, swim::PITCH_CLAMP);
+            let level = !drunk && !self.server_riding && mouse.camera.is_some_and(|camera| {
+                camera.levels(surface_at_camera, self.mover.pos.y, Some(pitch))
+            });
+            swim::hand_off_pitch(&mut self.mover, &mut self.swim, if level { 0. } else { pitch });
+            self.wire.set_pitch_due = true;
+        }
+        if swimming
+            && !drunk
+            && self.auto_move.is_none()
+            && self.mover.mover_pitch.abs() >= 1. / 4_194_304.
+            && !self.inputs.held(HeldInput::PitchUp)
+            && !self.inputs.held(HeldInput::PitchDown)
+            && mouse.camera.is_some_and(|camera| {
+                camera.levels(surface_at_camera, self.mover.pos.y, rmb.then_some(camera.aim))
+            })
+        {
+            swim::hand_off_pitch(&mut self.mover, &mut self.swim, 0.);
             self.wire.set_pitch_due = true;
         }
         if want_jump

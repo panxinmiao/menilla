@@ -20,7 +20,6 @@ use super::table::{same, Registered};
 
 pub(super) const INERT: &[Registered] = &[
     // ── The camera block ─────────────────────────────────────────────────────────────────────
-    same("cameraDive", "1"), // 0x50be03
     same("cameraFoVSmoothSpeed", "0.5").checked(benilla_ui::script::check_camera_rate), // 0x50b87f
     same("cameraHeightIgnoreStandState", "0"), // 0x50bd83
     same("cameraHeightSmoothSpeed", "1.2").checked(benilla_ui::script::check_camera_decay), // 0x50b8e8
@@ -89,9 +88,7 @@ pub(super) const INERT: &[Registered] = &[
     same("cameraSmoothViewDataSmartYawFactor", "1.0"),                                   // 0x50bbfe
     same("cameraSmoothYaw", "1"),                                                        // 0x50ba71
     same("cameraSubmergeFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be8f
-    same("cameraSubmergePitch", "18.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be49
     same("cameraSurfaceFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be6c
-    same("cameraSurfacePitch", "0.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be26
     same("cameraTerrainTiltAlwaysFallAbsorb", "1.0"),                                  // 0x50bc9e
     same("cameraTerrainTiltAlwaysFallDelay", "0.0"),                                   // 0x50bc9e
     same("cameraTerrainTiltAlwaysFallFactor", "0.75"),                                 // 0x50bc9e

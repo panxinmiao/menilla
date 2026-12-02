@@ -296,6 +296,7 @@ impl SessionFrame {
 pub struct NativeSession {
     pub glue: Option<StockUi<ClientHost>>,
     pub world_ui: Option<StockUi<ClientHost>>,
+    pub(crate) unit_name_font: Option<String>,
     pub manager: SharedGlueMgr,
     pub catalogs: Rc<ClientCatalogs>,
     pub state: ClientState,
@@ -541,6 +542,7 @@ impl NativeSession {
         let mut session = Self {
             glue: None,
             world_ui: None,
+            unit_name_font: None,
             manager,
             catalogs,
             state: match options.initial_screen {
@@ -1194,6 +1196,15 @@ impl NativeSession {
             ui.host.inventory_copy_suffix(s);
         });
         if !reloading {
+            // PlayerNameInitialize reads the addon-adjusted face on world entry (0x6c7470).
+            // Reloading the UI replaces its atlas but keeps the login's chosen face.
+            self.unit_name_font = ui
+                .script
+                .lua()
+                .globals()
+                .get::<String>("UNIT_NAME_FONT")
+                .ok()
+                .filter(|font| !font.is_empty());
             let font = combat_text_input::source_font(&ui.script);
             // Resolve the login-bound face after AddOn loading, before the first
             // combat string needs to read the file and register it with the atlas.
@@ -2000,7 +2011,9 @@ impl NativeSession {
             if self.entry_destination.is_some()
                 && matches!(
                     event,
-                    SessionEvent::ObjectCreate { .. } | SessionEvent::ItemCreate { .. }
+                    SessionEvent::ActivePlayerCreate(_)
+                        | SessionEvent::ObjectCreate { .. }
+                        | SessionEvent::ItemCreate { .. }
                 )
             {
                 self.open_picked_world(bindings, &mut output)?;
@@ -2056,6 +2069,11 @@ impl NativeSession {
                 bindings,
                 profile.as_deref_mut(),
             );
+            if let SessionEvent::ActivePlayerCreate(guid) = event {
+                if self.objects().self_guid() == Some(*guid) {
+                    self.controller().borrow_mut().set_self_guid(*guid);
+                }
+            }
             let attack_handled = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {

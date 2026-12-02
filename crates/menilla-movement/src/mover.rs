@@ -77,7 +77,7 @@ pub(super) fn may_resolve(world: &BodyWorld, feet: Vec3, travel: Vec3, sweep: Sw
     if let Some(origin) = world.source_origin() {
         let p = [origin[0] - feet.z, origin[1] - feet.x, feet.y];
         let d = [-travel.z, -travel.x, travel.y];
-        let (lo, hi) = swept_coordinates(p, d, sweep);
+        let (lo, hi) = swept_xy_wow(p, d, sweep);
         world.source_box_resident(lo, hi)
     } else {
         let (lo, hi) = swept_xz(feet, travel, sweep);
@@ -88,13 +88,13 @@ pub(super) fn may_resolve(world: &BodyWorld, feet: Vec3, travel: Vec3, sweep: Sw
 /// player/edge.rs swept_xy under the orthogonal WoW-to-Myth horizontal basis.
 /// The query audience supplies residency independently of collision face holes.
 pub fn swept_xz(feet: Vec3, travel: Vec3, sweep: Sweep) -> ([f32; 2], [f32; 2]) {
-    swept_coordinates(
+    swept_xy_wow(
         [feet.x, feet.z, feet.y],
         [travel.x, travel.z, travel.y],
         sweep,
     )
 }
-fn swept_coordinates(p: [f32; 3], d: [f32; 3], sweep: Sweep) -> ([f32; 2], [f32; 2]) {
+pub fn swept_xy_wow(p: [f32; 3], d: [f32; 3], sweep: Sweep) -> ([f32; 2], [f32; 2]) {
     const TAN_50: f32 = 1.191_753_6;
     const SKIN: f32 = 1.0 / 720.0;
     const MIN_TRAVEL: f32 = 1.0 / 1_048_576.0;

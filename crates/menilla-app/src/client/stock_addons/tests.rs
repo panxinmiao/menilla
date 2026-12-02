@@ -35,7 +35,10 @@ fn installed_loose_addons_start_in_order_and_keep_glue_choices_and_saved_variabl
         "AddOns/ProbeBase/probebase.toc",
         "## Interface: 11200\nBase.lua\n",
     );
-    profile.write("AddOns/ProbeBase/base.lua", "MenillaAddonTrace = 'base'");
+    profile.write(
+        "AddOns/ProbeBase/base.lua",
+        r#"MenillaAddonTrace = 'base'; UNIT_NAME_FONT = "Fonts\\ARIALN.TTF""#,
+    );
     profile.write(
         "AddOns/ProbeAddon/probeaddon.toc",
         "## Interface: 11200\n## Title: Menilla addon fixture\n## RequiredDeps: probebase\n## SavedVariables: MenillaProbeAccount\n## SavedVariablesPerCharacter: MenillaProbeCharacter\nRoot.xml\n",
@@ -134,6 +137,11 @@ fn installed_loose_addons_start_in_order_and_keep_glue_choices_and_saved_variabl
     assert!(choices.contains("StalePackage: disabled"));
     assert!(choices.contains("ProbeLazy: disabled"));
 
+    assert_eq!(session.unit_name_font.as_deref(), Some(r"Fonts\ARIALN.TTF"));
+    profile.write(
+        "AddOns/ProbeBase/base.lua",
+        "MenillaAddonTrace = 'base'; UNIT_NAME_FONT = ''",
+    );
     let old_vm = session.world_ui.as_ref().unwrap().script.session();
     {
         let ui = session.world_ui.as_mut().unwrap();
@@ -143,6 +151,8 @@ fn installed_loose_addons_start_in_order_and_keep_glue_choices_and_saved_variabl
     }
     pump(&mut session, &mut elapsed);
     assert_ne!(session.world_ui.as_ref().unwrap().script.session(), old_vm);
+    assert_eq!(lua::<String>(&mut session, "return UNIT_NAME_FONT"), "");
+    assert_eq!(session.unit_name_font.as_deref(), Some(r"Fonts\ARIALN.TTF"));
     lua::<()>(
         &mut session,
         r#"

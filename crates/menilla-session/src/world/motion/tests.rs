@@ -678,3 +678,152 @@ fn worldport_rejects_unarmed_released_and_replaced_ship_allocations() {
     assert_ne!(world.object(9).unwrap().allocation, ship_allocation);
     assert_eq!(world.object(10).unwrap().allocation, lift_allocation);
 }
+
+fn unit_at(guid: u64, height: f32, flags: u32) -> SessionEvent {
+    let mut npc = create(guid, flags);
+    if let SessionEvent::ObjectCreate {
+        kind,
+        position,
+        fields,
+        ..
+    } = &mut npc
+    {
+        *kind = EntityKind::Unit;
+        *position = [0., 0., height];
+        *fields = ObjectFields::from_pairs(&[(2, 9), (22, 100), (28, 100)])
+            .into_created(ObjectType::Unit);
+    }
+    npc
+}
+
+/// The idle fall is driven by real frame times and the collision publication.
+#[test]
+fn idle_create_fall_pauses_while_unready_and_lands_once_after_two_capped_ticks() {
+    use std::cell::Cell;
+    struct Floor {
+        ready: Cell<bool>,
+        swimming: Cell<bool>,
+    }
+    impl MotionWorld for Floor {
+        fn resolve(&self, step: &MotionStep) -> [f32; 3] {
+            step.proposed
+        }
+        fn swimming(&self, _: &GroundRequest, _: bool) -> Option<bool> {
+            Some(self.swimming.get())
+        }
+        fn idle_floor(&self, _: &GroundRequest, next_z: f32) -> FallSurface {
+            if !self.ready.get() {
+                FallSurface::Unready
+            } else if next_z <= 5. {
+                FallSurface::Contact(5.)
+            } else {
+                FallSurface::Clear
+            }
+        }
+    }
+    let floor = Floor {
+        ready: Cell::new(false),
+        swimming: Cell::new(false),
+    };
+    let (mut w, t) = start();
+    let npc = unit_at(2, 10., 0);
+    let mut previous = 0;
+    let mut tick = |w: &mut ObjectWorld, ms: u64| {
+        w.advance_motion(
+            t + Duration::from_millis(ms),
+            Duration::from_millis(ms - previous),
+            Some(&floor),
+        );
+        previous = ms;
+        let record = w.object(2).unwrap();
+        (
+            record.pose().unwrap().position[2],
+            record.motion.animation_motion(0, false).flags,
+        )
+    };
+    w.apply_at(&npc, t, Some(&floor));
+    assert_eq!(tick(&mut w, 0), (10., move_flags::FALLING));
+    assert_eq!(tick(&mut w, 1000), (10., move_flags::FALLING));
+    floor.ready.set(true);
+    let (z, flags) = tick(&mut w, 2000);
+    assert!((z - (10. - remote::fall_drop(0., 250, false))).abs() < 1e-4);
+    assert_eq!(flags, move_flags::FALLING);
+    assert_ne!(tick(&mut w, 2250).1 & move_flags::FALLING_FAR, 0);
+    assert_eq!(tick(&mut w, 2500), (5., 0));
+    assert_eq!(tick(&mut w, 3000), (5., 0));
+    assert_eq!(
+        w.take_motion_effects(),
+        vec![MotionEffect::HardLanding {
+            guid: 2,
+            descent: 5.
+        }]
+    );
+
+    // A fresh movement block re-arms the fall; entering water stops it, leaving starts anew.
+    w.apply_at(
+        &SessionEvent::ObjectMove {
+            guid: 2,
+            position: [0., 0., 15.],
+            orientation: 0.,
+        },
+        t + Duration::from_secs(3),
+        Some(&floor),
+    );
+    assert_eq!(tick(&mut w, 3100), (15., move_flags::FALLING));
+    floor.swimming.set(true);
+    assert_eq!(tick(&mut w, 3200), (15., move_flags::SWIMMING));
+    floor.swimming.set(false);
+    assert_eq!(tick(&mut w, 3300), (15., move_flags::FALLING));
+}
+
+#[test]
+fn idle_refusals_and_ground_path_end_keep_the_authoritative_seat() {
+    struct Walk;
+    impl MotionWorld for Walk {
+        fn resolve(&self, step: &MotionStep) -> [f32; 3] {
+            step.proposed
+        }
+        fn idle_floor(&self, _: &GroundRequest, _: f32) -> FallSurface {
+            panic!("a rooted, fixed-height, relayed, or finished walking mover must stand")
+        }
+        fn ground(&self, step: &GroundRequest) -> Option<f32> {
+            if step.position[0] == 10. {
+                assert_eq!(step.walk_from, Some([0., 0., 5.]));
+            }
+            Some(5.)
+        }
+    }
+    let (mut w, t) = start();
+    for (guid, flags) in [(2, move_flags::ROOT), (3, move_flags::FIXED_Z)] {
+        w.apply_at(&unit_at(guid, 15., flags), t, Some(&Walk));
+    }
+    for (guid, z) in [(4, 7.9), (5, 8.)] {
+        w.apply_at(&unit_at(guid, 5., 0), t, Some(&Walk));
+        w.apply_at(
+            &path(
+                guid,
+                1,
+                vec![[0., 0., 5.], [10., 0., z]],
+                MonsterMoveFacing::None,
+            ),
+            t,
+            Some(&Walk),
+        );
+    }
+    w.apply_at(&unit_at(6, 15., 0), t, Some(&Walk));
+    w.advance_motion(t, Duration::ZERO, Some(&Walk));
+    w.apply_at(
+        &relay(6, 1000, [0., 0., 12.], 0, RelayVerb::Heartbeat),
+        t,
+        Some(&Walk),
+    );
+    for milliseconds in [1000, 1200] {
+        w.advance_motion(
+            t + Duration::from_millis(milliseconds),
+            Duration::from_millis(200),
+            Some(&Walk),
+        );
+    }
+    let z = |guid| w.object(guid).unwrap().pose().unwrap().position[2];
+    assert_eq!((z(2), z(3), z(4), z(5), z(6)), (15., 15., 5., 8., 12.));
+}
