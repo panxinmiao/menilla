@@ -11,6 +11,10 @@ autoexamples = false
 [lib]
 path = "src/lib.rs"
 
+[[test]]
+name = "wmo_camera_rooms"
+path = "tests/wmo_camera_rooms.rs"
+
 [lints]
 workspace = true
 

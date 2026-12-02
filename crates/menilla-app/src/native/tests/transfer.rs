@@ -904,6 +904,8 @@ mod raid_roster;
 mod gameobject_animation;
 #[path = "deadmines_door.rs"]
 mod deadmines_door;
+#[path = "deadmines_exit.rs"]
+mod deadmines_exit;
 #[path = "deadmines_goblins.rs"]
 mod deadmines_goblins;
 #[path = "deadmines_powder.rs"]

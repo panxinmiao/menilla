@@ -175,9 +175,7 @@ impl PreparedEnvironment {
                 LiquidSource::AdtChunk,
             ));
         }
-        // Retain the host's supplied placement order (the importer currently
-        // uses stable MODF IDs). The source camera's first-claiming-placement
-        // rule is preserved; this does not claim identical Bevy spawn order.
+        // Retain the placement order for equal-depth face and portal ties.
         for p in &raw.wmo_placements {
             let m = &models[p.model as usize];
             let authored = &raw.wmo_models[p.model as usize];
@@ -336,8 +334,7 @@ impl PreparedEnvironment {
         ))
     }
 
-    /// Read-only faces-only body room query. The source compares all eligible
-    /// placements, distinct from its first-claiming camera-PVS procedure.
+    /// Read-only faces-only body probe. The render camera also tests portal crossings.
     pub fn sample_body_room(
         &self,
         world_from_local: &Affine3A,
@@ -374,6 +371,44 @@ impl PreparedEnvironment {
             .and_then(|(_, inst)| self.models.get(inst.model as usize))
     }
 
+    /// The render driver has one containing map object (0x6821f0 / 0x6be250).
+    /// A nearer exterior hit clears the interior and still limits later placements.
+    fn camera_seeds(&self, eye: Vec3, terrain: Option<f32>) -> Option<(PlacementId, DownRaySeeds)> {
+        let cast = |detail: bool| {
+            let mut winner = None;
+            let mut depth_world = None;
+            for (id, inst) in &self.instances {
+                let model = &self.models[inst.model as usize];
+                if model.portal_refs.is_empty() || model.portal_infos.is_empty() {
+                    continue;
+                }
+                let inverse = inst.world_from_local.inverse();
+                let local_eye = render_to_wow(inverse.transform_point3(eye));
+                // MODF is rigid. A scaled dynamic placement must race in world yards too.
+                let scale = inst.world_from_local.matrix3.y_axis.length();
+                let shared = depth_world.map(|depth: f32| depth / scale);
+                let (seeds, depth) = if detail {
+                    seed::detail_seed(model, local_eye, shared)
+                } else {
+                    let local_terrain = terrain.map(|z| terrain_z_local(&inverse, eye, z));
+                    seed::scored_seed(model, local_eye, local_terrain, shared, false)
+                };
+                if let Some(depth) = depth {
+                    depth_world = Some(depth * scale);
+                    winner = Some((*id, seeds));
+                }
+            }
+            winner
+        };
+        cast(false).or_else(|| {
+            if terrain.is_none_or(|z| z > eye.y) {
+                cast(true)
+            } else {
+                None
+            }
+        })
+    }
+
     pub fn sample(&mut self, query: CameraQuery) -> anyhow::Result<CameraVerdict> {
         use anyhow::ensure;
         ensure!(
@@ -404,6 +439,7 @@ impl PreparedEnvironment {
         let mut fog = None;
         let mut claim = None;
         let mut windows = None;
+        let containing = self.camera_seeds(eye_world, terrain_z);
         let mut placements = Vec::with_capacity(self.instances.len());
         for (id, inst) in &mut self.instances {
             let model = &self.models[inst.model as usize];
@@ -424,55 +460,44 @@ impl PreparedEnvironment {
             }
             let local_from_world = inst.world_from_local.inverse();
             let eye_local = render_to_wow(local_from_world.transform_point3(eye_world));
-            let terrain_local = terrain_z.map(|z| terrain_z_local(&local_from_world, eye_world, z));
-            let mut tap = SeedTap::default();
-            let mut fresh = compute_pvs_traced(
+            let seeds = containing
+                .filter(|(winner, _)| winner == id)
+                .map_or(DownRaySeeds::default(), |(_, seeds)| seeds);
+            let fresh = flood_from_seeds(
                 model,
                 eye_local,
-                terrain_local,
+                seeds,
                 &query.clip_from_world,
                 &inst.world_from_local,
-                &mut tap,
+                &mut (),
             );
             inst.visible = fresh.visible;
             inst.interior_fog = fresh.interior_fog;
-            if claim.is_none() {
-                if let Some(gi) = tap.in_group {
-                    if model
+            if let Some(gi) = seeds.in_group {
+                fog = [Some(gi), seeds.across]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|g| {
+                        model
+                            .group_nav
+                            .get(g)
+                            .filter(|n| n.flags & (EXTERIOR | EXTERIOR_LIT) == 0)
+                    })
+                    .and_then(|n| {
+                        crate::source_wmo_fog::select_wmo_fog(&model.fogs, n.fog_indices, eye_local)
+                    });
+                claim = Some(InteriorClaim {
+                    room: WmoRoom {
+                        instance: *id,
+                        group: gi as u16,
+                    },
+                    exterior_visible: model
                         .group_nav
-                        .get(gi)
-                        .is_some_and(|n| n.flags & EXTERIOR == 0)
-                    {
-                        fog = [Some(gi), tap.across]
-                            .into_iter()
-                            .flatten()
-                            .find_map(|g| {
-                                model
-                                    .group_nav
-                                    .get(g)
-                                    .filter(|n| n.flags & (EXTERIOR | EXTERIOR_LIT) == 0)
-                            })
-                            .and_then(|n| {
-                                crate::source_wmo_fog::select_wmo_fog(
-                                    &model.fogs,
-                                    n.fog_indices,
-                                    eye_local,
-                                )
-                            });
-                        claim = Some(InteriorClaim {
-                            room: WmoRoom {
-                                instance: *id,
-                                group: gi as u16,
-                            },
-                            exterior_visible: model
-                                .group_nav
-                                .iter()
-                                .zip(&inst.visible)
-                                .any(|(n, v)| *v && n.flags & 0x148 != 0),
-                        });
-                        windows = Some(std::mem::take(&mut fresh.windows));
-                    }
-                }
+                        .iter()
+                        .zip(&inst.visible)
+                        .any(|(n, v)| *v && n.flags & 0x148 != 0),
+                });
+                windows = Some(fresh.windows);
             }
             for g in 0..groups {
                 if inst.visible.get(g).copied().unwrap_or(false) && !inst.liquid_visited[g] {

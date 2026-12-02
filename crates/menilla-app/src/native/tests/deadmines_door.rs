@@ -196,6 +196,23 @@ pub(super) fn door_mask(
     world.update_at(engine, 0., elapsed.as_secs_f64()).unwrap();
     engine.update(0.);
     let root = world.client_actor_root(guid).unwrap();
+    let mask = mesh_pixel_mask(world, engine, root);
+    eprintln!(
+        "{label}: from {eye:?} looking at {aim:?}, GPU pixels {}",
+        mask.iter().filter(|&&v| v).count()
+    );
+    client.render(engine).unwrap();
+    capture(client, engine, label);
+    mask
+}
+
+/// Compare three draws with the camera and model clocks held fixed. Filter
+/// unstable pixels against the restored frame to isolate the selected mesh.
+pub(super) fn mesh_pixel_mask(
+    world: &mut WorldView,
+    engine: &mut Engine,
+    root: NodeHandle,
+) -> Vec<bool> {
     let scene = engine.scene_manager.active_scene().unwrap();
     let mut leaves = Vec::new();
     let mut pending = vec![root];
@@ -217,22 +234,14 @@ pub(super) fn door_mask(
     let shown = draw(true);
     let hidden = draw(false);
     let restored = draw(true);
-    let mask: Vec<bool> = shown
+    shown
         .chunks_exact(4)
         .zip(hidden.chunks_exact(4))
         .zip(restored.chunks_exact(4))
         .map(|((a, b), c)| {
             (0..3).all(|i| a[i].abs_diff(c[i]) <= 2) && (0..3).any(|i| a[i].abs_diff(b[i]) > 8)
         })
-        .collect();
-    eprintln!(
-        "{label}: from {eye:?} looking at {aim:?}, source mesh leaves {}, GPU pixels {}",
-        leaves.len(),
-        mask.iter().filter(|&&v| v).count()
-    );
-    client.render(engine).unwrap();
-    capture(client, engine, label);
-    mask
+        .collect()
 }
 
 #[test]

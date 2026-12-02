@@ -24,7 +24,7 @@
 //! entrance.
 
 use super::column_grid::ColumnGrid;
-use super::{WmoGroupNav, WmoModel, WmoPortalInfo, WmoPortalRef};
+use super::{WmoGroupNav, WmoModel};
 pub use benilla_formats::triangle_z_at as floor_z_at;
 
 use super::{
@@ -58,51 +58,36 @@ pub fn down_ray_seeds_scored(
     terrain_z: Option<f32>,
     shared: Option<f32>,
 ) -> (DownRaySeeds, Option<f32>) {
-    down_ray_pick_scored(
-        &model.group_collision_tris,
-        &model.group_collision_grids,
-        &model.group_camera_only_tris,
-        &model.group_nav,
-        &model.portal_vertices,
-        &model.portal_infos,
-        &model.portal_refs,
-        eye,
-        terrain_z,
-        shared,
-    )
+    scored_seed(model, eye, terrain_z, shared, true)
 }
 
-/// The eye's current group, by the module doc's mechanism, and the winning hit's depth, as
-/// [`down_ray_seeds_scored`] gives it. `terrain_z` is the terrain height under the eye in WMO model
-/// space, or `None` where there is none to hit: off the streamed tiles, or a hole cut through the
-/// ground into this interior.
-fn down_ray_pick_scored(
-    tris: &[Vec<[[f32; 3]; 3]>],
-    grids: &[Option<ColumnGrid>],
-    camera_only_tris: &[Vec<[[f32; 3]; 3]>],
-    nav: &[WmoGroupNav],
-    portal_vertices: &[[f32; 3]],
-    portal_infos: &[WmoPortalInfo],
-    portal_refs: &[WmoPortalRef],
+fn in_column(g: &WmoGroupNav, eye: [f32; 3]) -> bool {
+    eye[0] >= g.bbox_min[0]
+        && eye[0] <= g.bbox_max[0]
+        && eye[1] >= g.bbox_min[1]
+        && eye[1] <= g.bbox_max[1]
+        && g.bbox_min[2] <= eye[2]
+}
+
+/// Set `local_detail` for a single-placement probe. A scene-wide camera ray
+/// defers DETAIL until the collision and portal legs have missed all placements.
+pub(super) fn scored_seed(
+    model: &WmoModel,
     eye: [f32; 3],
     terrain_z: Option<f32>,
     shared: Option<f32>,
+    local_detail: bool,
 ) -> (DownRaySeeds, Option<f32>) {
-    // Broad phase: the column inside the group's XY bounds, its bottom at or below the eye.
-    let in_column = |g: &WmoGroupNav| {
-        eye[0] >= g.bbox_min[0]
-            && eye[0] <= g.bbox_max[0]
-            && eye[1] >= g.bbox_min[1]
-            && eye[1] <= g.bbox_max[1]
-            && g.bbox_min[2] <= eye[2]
-    };
-
+    let nav = &model.group_nav;
+    let portal_refs = &model.portal_refs;
+    let portal_infos = &model.portal_infos;
+    let portal_vertices = &model.portal_vertices;
     // Leg A, walking-collision faces: the highest crossing at or below the eye, strictly nearer
     // than the fraction the earlier placements set.
     let mut best_z = shared.map_or(f32::NEG_INFINITY, |d| eye[2] - d);
     let mut best: Option<usize> = None;
     for (gi, g) in nav.iter().enumerate() {
-        if !in_column(g) {
+        if !in_column(g, eye) {
             continue;
         }
         // The column index, where the group has one, yields the same faces in the same order.
@@ -114,8 +99,12 @@ fn down_ray_pick_scored(
                 }
             }
         };
-        let group_tris = tris.get(gi).map(Vec::as_slice).unwrap_or_default();
-        match grids.get(gi).and_then(Option::as_ref) {
+        let group_tris = model
+            .group_collision_tris
+            .get(gi)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        match model.group_collision_grids.get(gi).and_then(Option::as_ref) {
             Some(grid) => {
                 for i in grid.candidates(eye[0], eye[1]) {
                     if let Some(tri) = group_tris.get(i) {
@@ -131,7 +120,7 @@ fn down_ray_pick_scored(
     // so far kept (`0x6a4111`, so the later of equals), as (z, chosen group, across).
     let mut nearest: Option<(f32, usize, Option<usize>)> = None;
     for (gi, g) in nav.iter().enumerate() {
-        if !in_column(g) {
+        if !in_column(g, eye) {
             continue;
         }
         let start = g.ref_start as usize;
@@ -193,39 +182,10 @@ fn down_ray_pick_scored(
 
     // Outside: nothing within the ray, or an exterior winner; the client appends no seeds.
     let Some(in_group) = best else {
-        // Leg C, the camera-void fallback (the module doc's deviation): only when both legs missed
-        // in every placement and no terrain lies at or below the eye. Leg A's rules; one root, no
-        // `across`.
-        if shared.is_some() || terrain_z.is_some_and(|tz| tz <= eye[2]) {
-            return (DownRaySeeds::default(), None);
+        if local_detail && shared.is_none() && terrain_z.is_none_or(|z| z > eye[2]) {
+            return detail_seed(model, eye, None);
         }
-        let mut fb_z = f32::NEG_INFINITY;
-        let mut fb: Option<usize> = None;
-        for (gi, g) in nav.iter().enumerate() {
-            if !in_column(g) {
-                continue;
-            }
-            for tri in camera_only_tris.get(gi).into_iter().flatten() {
-                if let Some(z) = floor_z_at(tri, eye[0], eye[1]) {
-                    if z <= eye[2] && z > fb_z {
-                        fb_z = z;
-                        fb = Some(gi);
-                    }
-                }
-            }
-        }
-        let Some(fb) = fb.filter(|_| eye[2] - fb_z <= MAX_FLOOR_DROP) else {
-            return (DownRaySeeds::default(), None);
-        };
-        let named = nav
-            .get(fb)
-            .is_some_and(|n| n.flags & EXTERIOR == 0)
-            .then_some(fb);
-        let seeds = DownRaySeeds {
-            in_group: named,
-            across: None,
-        };
-        return (seeds, Some(eye[2] - fb_z));
+        return (DownRaySeeds::default(), None);
     };
     if eye[2] - best_z > MAX_FLOOR_DROP {
         return (DownRaySeeds::default(), None);
@@ -245,6 +205,37 @@ fn down_ray_pick_scored(
         across,
     };
     (seeds, depth)
+}
+
+/// The camera-only DETAIL floor is used only if every placement missed both original legs.
+pub(super) fn detail_seed(
+    model: &WmoModel,
+    eye: [f32; 3],
+    shared: Option<f32>,
+) -> (DownRaySeeds, Option<f32>) {
+    let mut best_z = shared.map_or(f32::NEG_INFINITY, |depth| eye[2] - depth);
+    let mut best_group = None;
+    for (gi, group) in model.group_nav.iter().enumerate() {
+        if !in_column(group, eye) {
+            continue;
+        }
+        for tri in model.group_camera_only_tris.get(gi).into_iter().flatten() {
+            if let Some(z) = floor_z_at(tri, eye[0], eye[1]) {
+                if z <= eye[2] && z > best_z {
+                    best_z = z;
+                    best_group = Some(gi);
+                }
+            }
+        }
+    }
+    let Some(gi) = best_group.filter(|_| eye[2] - best_z <= MAX_FLOOR_DROP) else {
+        return (DownRaySeeds::default(), None);
+    };
+    let seeds = DownRaySeeds {
+        in_group: (model.group_nav[gi].flags & EXTERIOR == 0).then_some(gi),
+        across: None,
+    };
+    (seeds, Some(eye[2] - best_z))
 }
 
 /// The zone-text ray length, the client's `[0x8022cc]` = 1000.0; the render probe's is 1760.

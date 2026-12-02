@@ -202,22 +202,6 @@ impl WmoPortalInstance {
     }
 }
 
-/// The per-frame [`FloodTrace`] tap: the down-ray's seeds, for the claim and the fog without a
-/// second down-ray.
-#[derive(Default)]
-struct SeedTap {
-    in_group: Option<usize>,
-    /// The across-portal seed; with [`Self::in_group`], the client's `0xc7cd88`, the camera's
-    /// containing groups (not the flood's visible set).
-    across: Option<usize>,
-}
-impl FloodTrace for SeedTap {
-    fn seed(&mut self, seeds: DownRaySeeds) {
-        self.in_group = seeds.in_group;
-        self.across = seeds.across;
-    }
-}
-
 /// The deferred-window push test: a flood step opens a window onto the open world exactly when its
 /// destination group carries `0x8` (`0x6b44f8 test byte [eax+0x10],0x8` before the push into
 /// `[0xcbe324]`). Not [`EXTERIOR_LIT`], and not the weather flag's `0x148` (`0x6b42d0`, driving
@@ -244,7 +228,7 @@ pub trait FloodTrace {
 }
 impl FloodTrace for () {}
 
-/// Two recorders on one flood: the per-frame [`SeedTap`] and the dump's the host diagnostic recorder.
+/// Forward the same flood decisions to both diagnostic recorders.
 impl<A: FloodTrace, B: FloodTrace> FloodTrace for (&mut A, &mut B) {
     fn seed(&mut self, seeds: DownRaySeeds) {
         self.0.seed(seeds);
@@ -472,6 +456,24 @@ pub fn compute_pvs_traced<T: FloodTrace>(
     world_from_local: &Affine3A,
     trace: &mut T,
 ) -> GroupPvs {
+    flood_from_seeds(
+        model,
+        eye_local,
+        down_ray_seeds(model, eye_local, terrain_z),
+        clip_from_world,
+        world_from_local,
+        trace,
+    )
+}
+
+fn flood_from_seeds<T: FloodTrace>(
+    model: &WmoModel,
+    eye_local: [f32; 3],
+    seeds: DownRaySeeds,
+    clip_from_world: &Mat4,
+    world_from_local: &Affine3A,
+    trace: &mut T,
+) -> GroupPvs {
     let nav = &model.group_nav;
     let mut flood = Flood {
         model,
@@ -489,7 +491,6 @@ pub fn compute_pvs_traced<T: FloodTrace>(
     // the containing-group set `0xc7cd88` and visits each, `0x6b3bd4`–`0x6b3c10`). Over no surface
     // or an exterior one, the outside leg seeds every EXTERIOR group full-screen.
     let mut stack: Vec<Step> = Vec::new();
-    let seeds = down_ray_seeds(model, eye_local, terrain_z);
     trace.seed(seeds);
     // The inside-leg flag `[0xcde5ac]`: Pass 1 of `0x6b3b20` alone records windows, and
     // `0x6b3b20` runs only with a containing map object, `[0xc7b748]`, whose writer rejects an
