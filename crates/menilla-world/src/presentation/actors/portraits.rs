@@ -10,6 +10,18 @@ pub struct ActorPortrait<'a> {
     pub decoded: &'a Arc<DecodedModel>,
 }
 impl WorldView {
+    /// Take a full-body pane's held props at the same instant as its model copy.
+    #[cfg(feature = "ui")]
+    pub fn client_actor_pane_equipment(
+        &self,
+        engine: &myth::prelude::Engine,
+        guid: u64,
+    ) -> Option<crate::runtime::source_equipment::PaneEquipment> {
+        let scene = engine.scene_manager.get_scene(self.scene_handle)?;
+        let root = self.client_actor_root(guid)?;
+        Some(crate::runtime::source_equipment::binding(scene, root)?.pane_copy())
+    }
+
     /// Source Equipment's resolved worn visuals, used only at publication edges
     /// to catch a late item callback without treating weapon load as a mark.
     pub fn client_actor_portrait_worn(&self, guid: u64) -> Option<([u32; 11], bool, bool)> {

@@ -393,6 +393,16 @@ pub struct EquipmentHandle {
     root: NodeHandle,
     state: Arc<Mutex<State>>,
 }
+
+/// Placement of held props when a character pane duplicates this particular dressed body.
+/// Socket ids survive the copy into a different scene. World node handles do not.
+#[cfg(any(feature = "ui", test))]
+#[derive(Clone)]
+pub struct PaneEquipment {
+    sockets: Vec<Option<u16>>,
+    selected: Option<[menilla_assets::appearance::virtual_items::VirtualItem; 2]>,
+}
+
 pub fn binding(scene: &Scene, root: NodeHandle) -> Option<EquipmentHandle> {
     Some(EquipmentHandle {
         root,
@@ -465,6 +475,53 @@ impl EquipmentHandle {
                 .any(|prop| enabled(&state, prop.index) && prop.attachment == Some(socket))
         })
     }
+    #[cfg(any(feature = "ui", test))]
+    pub(crate) fn pane_copy(&self) -> PaneEquipment {
+        let state = self.state.lock().expect("equipment state poisoned");
+        PaneEquipment {
+            sockets: state.props.iter()
+                .map(|prop| if prop.visible { prop.attachment } else { None })
+                .collect(),
+            selected: state.selected,
+        }
+    }
+
+    /// Apply once to a copy instantiated from the same decoded appearance.
+    #[cfg(any(feature = "ui", test))]
+    pub(crate) fn apply_pane_copy(&self, scene: &mut Scene, copy: &PaneEquipment) {
+        let mut state = self.state.lock().expect("equipment state poisoned");
+        state.selected = copy.selected;
+        let State { sockets, props, .. } = &mut *state;
+        for (prop, &socket) in props.iter_mut().zip(&copy.sockets) {
+            let frame = socket.and_then(|at| sockets.get(&at).copied());
+            // Older publications may have only the initial joint and offset.
+            let frame = frame.or_else(|| {
+                (socket.is_some() && prop.attachment == socket).then_some((prop.parent, prop.offset))
+            });
+            Self::place_prop(scene, prop, socket, frame);
+        }
+        self.publish_visibility(scene, &mut state);
+    }
+
+    fn place_prop(
+        scene: &mut Scene,
+        prop: &mut Prop,
+        socket: Option<u16>,
+        frame: Option<(NodeHandle, Vec3)>,
+    ) {
+        prop.visible = frame.is_some();
+        prop.attachment = socket;
+        if let Some((parent, offset)) = frame {
+            prop.parent = parent;
+            prop.offset = offset;
+            if let Some(anchor) = prop.anchor {
+                if scene.node(anchor).is_some_and(|node| node.parent() != Some(parent)) {
+                    scene.attach(anchor, parent);
+                }
+                scene.edit_node(anchor).set_position_vec(offset);
+            }
+        }
+    }
     /// Pinned held-slot placement moves only the prop carrier. Geometry, its
     /// emitter pools, animation clock and body atlas retain their identities.
     pub fn set_sheath(
@@ -528,23 +585,12 @@ impl EquipmentHandle {
                 live
             };
             let frame = socket.and_then(|socket| state.sockets.get(&socket).copied());
-            let prop = &mut state.props[index];
-            prop.visible = frame.is_some();
-            prop.attachment = socket;
-            if let Some((parent, offset)) = frame {
-                prop.parent = parent;
-                prop.offset = offset;
-                if let Some(anchor) = prop.anchor {
-                    if scene
-                        .node(anchor)
-                        .is_some_and(|node| node.parent() != Some(parent))
-                    {
-                        scene.attach(anchor, parent);
-                    }
-                    scene.edit_node(anchor).set_position_vec(offset);
-                }
-            }
+            Self::place_prop(scene, &mut state.props[index], socket, frame);
         }
+        self.publish_visibility(scene, &mut state);
+    }
+
+    fn publish_visibility(&self, scene: &Scene, state: &mut State) {
         if state.visibility.is_none() && state.material_visibility.is_none() {
             state.visibility =
                 super::wow_material_animation::equipment_visibility_inputs(scene, self.root);
@@ -553,7 +599,7 @@ impl EquipmentHandle {
             .props
             .iter()
             .flat_map(|prop| {
-                let visible = enabled(&state, prop.index);
+                let visible = enabled(state, prop.index);
                 prop.meshes.clone().map(move |mesh| (mesh, visible))
             })
             .collect();
@@ -562,7 +608,7 @@ impl EquipmentHandle {
         }
         if let Some(visibility) = &state.material_visibility {
             visibility.publish(state.props.iter().flat_map(|prop| {
-                let visible = enabled(&state, prop.index);
+                let visible = enabled(state, prop.index);
                 prop.meshes
                     .clone()
                     .filter_map(|mesh| {

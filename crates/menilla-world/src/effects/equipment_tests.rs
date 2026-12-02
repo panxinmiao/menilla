@@ -514,6 +514,73 @@ fn installed_thunderfury_particles_glow_reseat_redress_and_unload() {
             .all(|h| h.visible && h.age > 0.),
         "a stowed weapon still owns visible FX at its sheath socket"
     );
+    // A PlayerModel copies the slot's current socket, including its local offset.
+    // This prefab was published sword-in-hand, but the live wearer has since stowed it.
+    let scene = engine.scene_manager.active_scene_mut().unwrap();
+    let pane_root = scene.instantiate(engine.assets.prefabs.get(next.handle).unwrap().as_ref());
+    crate::runtime::wow_material_animation::install(
+        scene,
+        &engine.assets,
+        pane_root,
+        &enchanted,
+        &prop_clock,
+        ModelAnimationKind::Unit,
+    )
+    .unwrap();
+    let pane = crate::runtime::source_equipment::binding(scene, pane_root).unwrap();
+    let mesh = glow_row["mesh_start"].as_u64().unwrap() as usize;
+    let pane_batch = batch_node(scene, pane_root, mesh);
+    let carrier_name = format!("wow_attachment_root_{held_index}");
+    let find_carrier = |scene: &Scene, root| {
+        scene.animation_mixers.get(root).unwrap().rig().bones
+            .iter().copied()
+            .find(|&node| scene.name(node) == Some(carrier_name.as_str()))
+            .unwrap()
+    };
+    let socket = |scene: &Scene, carrier| {
+        let node = scene.node(carrier).unwrap();
+        (
+            scene.name(node.parent().unwrap()).unwrap().to_owned(),
+            node.transform.position,
+        )
+    };
+    let live_carrier = find_carrier(scene, root);
+    let pane_carrier = find_carrier(scene, pane_root);
+    let stowed = socket(scene, live_carrier);
+    let back_socket = enchanted.metadata["source_sheath"]["attachments"]
+        .as_array().unwrap().iter().find(|point| point["id"] == 26).unwrap();
+    assert_eq!(stowed.0, format!("m2_bone_{}", back_socket["bone"]));
+    assert_eq!(socket(scene, pane_carrier).0, hand_name);
+    assert_eq!(pane.hand_grip(), [true, false]);
+    pane.apply_pane_copy(scene, &equipment.pane_copy());
+    assert_eq!(socket(scene, pane_carrier), stowed);
+    assert_eq!(pane.hand_grip(), [false, false]);
+    assert!(pane.item_enabled(held_index));
+
+    equipment.set_sheath(scene, 1, None, &wielded);
+    assert_eq!(socket(scene, live_carrier).0, hand_name);
+    assert_eq!(equipment.hand_grip(), [true, false]);
+    assert_eq!(socket(scene, pane_carrier), stowed, "open pane retained its sword");
+    equipment.set_sheath(
+        scene, 1, None, &source::Wielded { disarmed: true, ..wielded },
+    );
+    engine.update(0.);
+    let scene = engine.scene_manager.active_scene_mut().unwrap();
+    assert!(!equipment.item_enabled(held_index));
+    assert!(scene.node(pane_batch).unwrap().visible, "open pane retained its visible sword");
+    pane.apply_pane_copy(scene, &equipment.pane_copy());
+    assert!(!pane.item_enabled(held_index));
+    equipment.set_sheath(scene, 0, None, &wielded);
+    engine.update(0.);
+    let scene = engine.scene_manager.active_scene_mut().unwrap();
+    assert!(scene.node(batch_node(scene, root, mesh)).unwrap().visible);
+    assert!(!scene.node(pane_batch).unwrap().visible, "the refreshed pane retained the disarm");
+    eprintln!(
+        "Thunderfury pane copied {hand_name} -> {} at {:?}; after disarm and source recovery, source mesh visible, copy mesh hidden",
+        stowed.0, stowed.1
+    );
+    scene.remove_node(pane_root);
+
     request.equipment[15] = VirtualItem::default();
     let bare = client::prepare(&mut chain, r"Character\Human\Male\HumanMale.mdx", &request)
         .unwrap()

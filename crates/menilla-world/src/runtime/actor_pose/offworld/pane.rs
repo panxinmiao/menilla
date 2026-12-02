@@ -1,6 +1,6 @@
 //! Whole-body arms of a live character pane, from benilla's portrait/panes.rs.
 use super::{BoundPose, bind, cursor};
-use crate::runtime::{pose, wow_material_animation::SceneClock};
+use crate::runtime::{actor_pose::source_driver::GripPoses, pose, wow_material_animation::SceneClock};
 use anyhow::{Context, Result};
 use benilla_ui::widget::{ANIM_STAND, PaneArm};
 use menilla_assets::{
@@ -168,9 +168,20 @@ pub(crate) struct PanePlayer {
     turn: Turn,
     origin: Option<f64>,
     age: f64,
-    output: Arc<Mutex<Samples>>,
+    output: Arc<Mutex<PanePoseState>>,
 }
+
+#[derive(Clone, Copy)]
+struct PanePoseState {
+    samples: Samples,
+    grip: [bool; 2],
+}
+
 impl PanePlayer {
+    pub(crate) fn set_grip(&self, grip: [bool; 2]) {
+        self.output.lock().unwrap().grip = grip;
+    }
+
     pub(crate) fn step(
         &mut self,
         arm: PaneArm,
@@ -182,12 +193,12 @@ impl PanePlayer {
         let origin = *self.origin.get_or_insert(now - previous_age);
         self.age = now - origin;
         let finished = self.turn.step(&self.selection, arm, self.age, rng);
-        *self.output.lock().unwrap() = self.turn.samples(self.age);
+        self.output.lock().unwrap().samples = self.turn.samples(self.age);
         finished
     }
 
     pub(crate) fn idle_at(&mut self, age: f64) {
-        *self.output.lock().unwrap() = self.turn.samples(age);
+        self.output.lock().unwrap().samples = self.turn.samples(age);
     }
 
     pub(crate) fn age(&self) -> Option<f64> {
@@ -233,7 +244,10 @@ pub(crate) fn install(
     };
     let bound = bind(scene, root, model, name)?;
     let turn = Turn::from_idle(idle);
-    let output = Arc::new(Mutex::new(turn.samples(0.)));
+    let output = Arc::new(Mutex::new(PanePoseState {
+        samples: turn.samples(0.),
+        grip: [false; 2],
+    }));
     scene
         .animation_mixers
         .get_mut(root)
@@ -243,7 +257,7 @@ pub(crate) fn install(
     pose::install_material_reader(
         scene,
         root,
-        Arc::new(move || Some(material.lock().unwrap().material())),
+        Arc::new(move || Some(material.lock().unwrap().samples.material())),
     )?;
     let mut meta = BehaviorMetadata::new(format!("wow-actor-pose-{root:?}"));
     meta.owner = BehaviorOwner::Node(root);
@@ -251,7 +265,8 @@ pub(crate) fn install(
     scene.add_behavior(
         meta,
         PanePose {
-            samples: output.clone(),
+            state: output.clone(),
+            grip_poses: GripPoses::from_model(model),
             clock: clock.clone(),
             sampler: pose::math::PoseSampler::new(&rig.skeleton, rig.animations.clone()),
             locals: Vec::new(),
@@ -270,7 +285,8 @@ pub(crate) fn install(
 }
 
 struct PanePose {
-    samples: Arc<Mutex<Samples>>,
+    state: Arc<Mutex<PanePoseState>>,
+    grip_poses: GripPoses,
     bound: BoundPose,
     clock: SceneClock,
     sampler: pose::math::PoseSampler,
@@ -279,14 +295,15 @@ struct PanePose {
 }
 impl PanePose {
     fn publish(&mut self, scene: &mut Scene) -> Result<()> {
-        let samples = *self.samples.lock().unwrap();
+        let state = *self.state.lock().unwrap();
         self.sampler.reset(&mut self.locals);
-        for track in samples.ordered().filter(|s| s.weight > 0.) {
+        for track in state.samples.ordered().filter(|s| s.weight > 0.) {
             self.sampler
                 .visit(track.node.0, track.seek, None, |i, value| {
                     self.locals[i].accumulate(value, track.weight);
                 });
         }
+        self.grip_poses.apply(&mut self.locals, state.grip);
         for (bone, old) in self.locals.iter_mut().zip(&self.previous) {
             bone.keep_unkeyed(old);
         }

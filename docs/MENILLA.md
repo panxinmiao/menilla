@@ -196,6 +196,12 @@ animation table and AnimationData fallback, then uses its authored variations,
 replay count and blend time. At the end of that window the next UI update returns
 the current copy to Stand. Replacing or hiding a copy invalidates its outstanding
 completion. Lua `OnAnimFinished` belongs to the separate file-model path.
+Full-body unit copies take the source's current weapon sockets and visibility
+when built. A manual sheath swap updates the copy. An ordinary combat draw
+leaves it at its captured pose until refresh. Each occupied hand blends its
+own M2 `HandsClosed` finger rotations over the current animation. A forearm
+shield leaves the corresponding hand open. The dressing room and the character
+select/create screens use the equipment on their own assembled character.
 Setting a file on the paper doll releases its character preview. The native
 file renderer currently draws unlit orthographic panes and reports unsupported
 custom lighting, fog or perspective.

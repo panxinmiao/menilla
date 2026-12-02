@@ -377,3 +377,170 @@ fn installed_paperdoll_samples_sequence_offsets_and_rearms_stand_on_the_same_cop
         0
     );
 }
+
+#[test]
+#[ignore = "requires installed stock PaperDollFrame and a headless GPU; MemoryNet"]
+fn installed_paperdoll_refresh_copies_current_weapon_placement() {
+    const ME: u64 = 0x42;
+    let (mut client, mut engine, mut elapsed, harness, _) = transfer_fixture_at_size(
+        Destination {
+            map: 90,
+            position: [-733.636, 1.86838, -249.09],
+            orientation: std::f32::consts::PI,
+            label: "paperdoll sheath copy",
+        },
+        None,
+        [],
+        (1024, 768),
+    );
+    let mut sword = crate::client::tests::item_info("Raider Shortsword");
+    sword.class = 2;
+    sword.subclass = 7;
+    sword.inventory_type = 21;
+    sword.display_info_id = 2398;
+    sword.sheath = 3;
+    for message in [
+        SessionEvent::ItemTemplate {
+            entry: 2496,
+            info: Some(Box::new(sword)),
+        },
+        SessionEvent::ObjectValues {
+            guid: ME,
+            fields: ObjectFields::from_pairs(&[(260 + 12 * 15, 2496)]),
+        },
+        SessionEvent::ObjectUpdateEnd,
+    ] {
+        harness.events.send(message).unwrap();
+    }
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "equipped sword published",
+        |c| {
+            c.world
+                .as_ref()
+                .and_then(|w| w.client_actor_portrait(ME))
+                .is_some_and(|p| {
+                    p.decoded.metadata["appearance"]["equipment"][15]["display"].as_u64()
+                        == Some(2398)
+                })
+        },
+    );
+    let world = client.world.as_ref().unwrap();
+    let equipment = menilla_world::runtime::source_equipment::binding(
+        engine.scene_manager.active_scene().unwrap(),
+        world.client_actor_root(ME).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        equipment.hand_grip(),
+        [false, false],
+        "stowed in its hip socket"
+    );
+    let script = |client: &mut Client, lua: &str| {
+        let ui = client.session.world_ui.as_mut().unwrap();
+        ui.script.hosted(&mut ui.host, |s| s.run(lua)).unwrap();
+    };
+    script(&mut client, r#"ToggleCharacter("PaperDollFrame")"#);
+    let frame = client
+        .session
+        .world_ui
+        .as_ref()
+        .unwrap()
+        .script
+        .frame_handle("CharacterModelFrame")
+        .unwrap();
+    let build = |c: &Client| {
+        c.session
+            .world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .character_pane(frame)
+            .unwrap()
+            .copy
+            .map(|copy| copy.build)
+    };
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "stock paper doll visible",
+        |c| build(c).is_some(),
+    );
+    let first_build = build(&client).unwrap();
+    let sample = |client: &mut Client, engine: &mut Engine, elapsed: &mut Duration, name: &str| {
+        script(
+            client,
+            "CharacterModelFrame:SetRotation(0); CharacterModelFrame:SetSequenceTime(3, 0)",
+        );
+        step_with_clocks(client, engine, elapsed, Duration::ZERO, 0.);
+        capture(client, engine, name);
+        engine.renderer.readback_pixels().unwrap()
+    };
+    let stowed = sample(&mut client, &mut engine, &mut elapsed, "paperdoll-stowed");
+    // The same instantaneous request used by combat changes the live socket
+    // without the manual draw ceremony's per-arm swap notification.
+    client.session.request_sheath(ME, 1);
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "live sword drawn",
+        |_| equipment.hand_grip() == [true, false],
+    );
+    let held_copy = sample(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "paperdoll-still-stowed",
+    );
+    assert_eq!(build(&client), Some(first_build));
+    script(&mut client, "CharacterModelFrame:RefreshUnit()");
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "new copy of drawn weapon",
+        |c| build(c).is_some_and(|b| b > first_build),
+    );
+    let refreshed = sample(&mut client, &mut engine, &mut elapsed, "paperdoll-drawn");
+    // A manual draw or stow delivers the actual hand swap to visible mirrors.
+    script(&mut client, "ToggleSheath()");
+    for _ in 0..180 {
+        step(&mut client, &mut engine, &mut elapsed);
+        if equipment.hand_grip() == [false, false] {
+            break;
+        }
+    }
+    assert_eq!(equipment.hand_grip(), [false, false]);
+    step_with_clocks(&mut client, &mut engine, &mut elapsed, Duration::ZERO, 0.);
+    let manual = sample(&mut client, &mut engine, &mut elapsed, "paperdoll-manual-stow");
+    let rect = client
+        .session
+        .world_ui
+        .as_ref()
+        .unwrap()
+        .character_preview_rect()
+        .unwrap();
+    let (width, height) = engine.size();
+    let different = |a: &[u8], b: &[u8]| {
+        (rect.min.y.max(0.) as u32..rect.max.y.min(height as f32) as u32)
+            .flat_map(|y| {
+                (rect.min.x.max(0.) as u32..rect.max.x.min(width as f32) as u32)
+                    .map(move |x| ((y * width + x) * 4) as usize)
+            })
+            .filter(|&i| (i..i + 3).any(|k| a[k].abs_diff(b[k]) > 8))
+            .count()
+    };
+    let kept = different(&stowed, &held_copy);
+    let moved = different(&held_copy, &refreshed);
+    let restored = different(&stowed, &manual);
+    eprintln!(
+        "PaperDollFrame combat draw = {kept} pixels; refresh = {moved}; manual stow vs original = {restored}"
+    );
+    assert!(moved > 100, "rebuilt copy changed at only {moved} pixels");
+    assert!(kept < moved / 10, "existing copy changed at {kept} pixels");
+    assert!(restored < moved / 10, "manual stow failed to restore {restored} pixels");
+}

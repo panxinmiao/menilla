@@ -3,6 +3,28 @@
 use super::*;
 use crate::runtime::source_creature_animation::{CreatureUpdate, OwnedEventTrack};
 
+/// CloseHand's clamped source-space rotations, in right then left finger subtrees.
+pub(super) struct GripPoses([Vec<(u16, [f32; 4])>; 2]);
+
+impl GripPoses {
+    pub(super) fn from_model(model: &menilla_assets::DecodedModel) -> Self {
+        Self(serde_json::from_value(model.metadata["source_sheath"]["grip"].clone())
+            .unwrap_or_default())
+    }
+
+    pub(super) fn apply(&self, locals: &mut [math::Local], occupied: [bool; 2]) {
+        for (held, poses) in occupied.into_iter().zip(&self.0) {
+            if held {
+                for &(bone, rotation) in poses {
+                    if let Some(local) = locals.get_mut(usize::from(bone)) {
+                        local.accumulate_rotation(Quat::from_array(rotation), 8.);
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct Binding {
     action: String,
     sequence: usize,
@@ -14,7 +36,7 @@ pub(super) struct SourceState {
     locals: Vec<math::Local>,
     local_matrices: Vec<Mat4>,
     hand_grip: [bool; 2],
-    grip_poses: [Vec<(u16, [f32; 4])>; 2],
+    grip_poses: GripPoses,
     bindings: BTreeMap<usize, Binding>,
     pose_nodes: Vec<usize>,
     markers: [NativeAttackEvents; 2],
@@ -124,8 +146,7 @@ impl ActorPoseHandle {
             locals: Vec::new(),
             local_matrices: Vec::new(),
             hand_grip: [false; 2],
-            grip_poses: serde_json::from_value(model.metadata["source_sheath"]["grip"].clone())
-                .unwrap_or_default(),
+            grip_poses: GripPoses::from_model(model),
             bindings,
             pose_nodes: Vec::new(),
             markers: std::array::from_fn(|_| NativeAttackEvents::new(model)),
@@ -373,15 +394,7 @@ impl PoseBehavior {
             }
             // CloseHand clamps HandsClosed through its source key windows,
             // on the occupied hand's finger subtrees only (0x479660).
-            for (hand, poses) in source.grip_poses.iter().enumerate() {
-                if source.hand_grip[hand] {
-                    for &(bone, rotation) in poses {
-                        if let Some(local) = locals.get_mut(usize::from(bone)) {
-                            local.accumulate_rotation(Quat::from_array(rotation), 8.);
-                        }
-                    }
-                }
-            }
+            source.grip_poses.apply(locals, source.hand_grip);
             if let Some(previous) = &state.previous_animated {
                 for (index, (local, previous)) in locals.iter_mut().zip(previous).enumerate() {
                     local.keep_unkeyed(previous);

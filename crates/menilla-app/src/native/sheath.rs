@@ -30,7 +30,7 @@ impl SheathAudio {
             let SheathEvent::Swap { slot, drawing } = event else {
                 continue;
             };
-            portraits.mark(guid);
+            portraits.sheath_swap(guid);
             let (Some(table), Some(world)) = (&self.0, world) else {
                 continue;
             };

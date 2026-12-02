@@ -15,9 +15,13 @@
     "upstream": "010f9e49b96c96a4612bd456380e38f2f2074656",
     "sources": [
       "crates/benilla-app/src/portrait/panes.rs",
+      "crates/benilla-app/src/portrait/mod.rs",
+      "crates/benilla-app/src/portrait/booth.rs",
+      "crates/benilla-assets/src/m2.rs",
       "crates/benilla-app/src/ui_panes.rs",
       "crates/benilla-ui/src/script/modelframe.rs"
     ],
-    "binding": "The native app feeds build, miss and arm-end answers back to the originating UI and copy. The Myth preview samples primary and fading poses independently and uses the selected track for animated materials."
+    "binding": "The native app feeds build, miss and arm-end answers back to the originating UI and copy. The Myth preview samples primary and fading poses independently and uses the selected track for animated materials.",
+    "held_equipment": "Copies freeze the live body's prop sockets and visibility. A sheath swap retakes them. Grip blends the model's authored HandsClosed rotations at weight 8 on each occupied hand's finger subtrees (0x5059a0 and 0x479660)."
   }
 }

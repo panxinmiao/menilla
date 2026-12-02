@@ -193,6 +193,7 @@ struct PaneFrame<'a> {
     context: PreviewContext,
     delta: f32,
     now: f64,
+    sheath_swaps: &'a [u64],
     answers: &'a mut PaneAnswers,
 }
 
@@ -260,6 +261,7 @@ impl UnitPane {
 
 pub(super) struct Portraits {
     pane_answers: PaneAnswers,
+    pane_sheath_swaps: Vec<u64>,
     character: Option<UnitPanePreview>,
     inspect: Option<UnitPanePreview>,
     tabard: Option<UnitPanePreview>,
@@ -277,6 +279,7 @@ impl Default for Portraits {
     fn default() -> Self {
         Self {
             pane_answers: Default::default(),
+            pane_sheath_swaps: Vec::new(),
             character: None,
             inspect: None,
             tabard: None,
@@ -328,6 +331,13 @@ impl Portraits {
 
     pub fn mark(&mut self, guid: u64) {
         self.marks.mark(guid);
+    }
+    /// A manual sheath clip moved a prop. Every visible mirror of the unit retakes its copy.
+    pub fn sheath_swap(&mut self, guid: u64) {
+        self.mark(guid);
+        if !self.pane_sheath_swaps.contains(&guid) {
+            self.pane_sheath_swaps.push(guid);
+        }
     }
     pub fn observe_object(
         &mut self,
@@ -491,6 +501,7 @@ impl Portraits {
                 context,
                 delta,
                 now,
+                sheath_swaps: &self.pane_sheath_swaps,
                 answers: &mut self.pane_answers,
             };
             for pane in panes.iter().filter(|p| wants_copy(p)) {
@@ -512,6 +523,7 @@ impl Portraits {
                 Self::sync_guid_pane(stored, engine, world, session, &mut frame, kind, pane)?;
             }
         }
+        self.pane_sheath_swaps.clear();
         // Added VisualAttached / late Equipment settlement is observed only
         // after the real visuals phase has published the current body.
         {
@@ -669,6 +681,7 @@ impl Portraits {
                     cached.build == pane.builds
                         && (cached.look.unit != *unit
                             || cached.look.key != actor.key
+                            || frame.sheath_swaps.contains(&unit.guid)
                             || cached.character_aspect != character_aspect)
                 })
         }) {
@@ -687,7 +700,10 @@ impl Portraits {
             } else {
                 ActorPreview::empty(engine, PreviewKind::CharacterPane)?
             };
-            if !preview.set_pane_model(engine, actor.model, actor.decoded.clone())? {
+            let equipment = world.client_actor_pane_equipment(engine, unit.guid);
+            if !preview.set_pane_model_with_equipment(
+                engine, actor.model, actor.decoded.clone(), equipment.as_ref(),
+            )? {
                 return Ok(());
             }
             preview.enable_retained_output();

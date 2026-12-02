@@ -32,7 +32,21 @@ impl EquipmentPose {
         global_time: f64,
         view: Option<(Affine3A, Affine3A)>,
     ) -> Result<Vec<Mat4>> {
+        self.sample_with_overlay(skeleton, globals, clip, time, global_time, view, |_| {})
+    }
+
+    pub(crate) fn sample_with_overlay(
+        &mut self,
+        skeleton: &Skeleton,
+        globals: &[GlobalSeqBone],
+        clip: Option<&ModelAnimation>,
+        time: f32,
+        global_time: f64,
+        view: Option<(Affine3A, Affine3A)>,
+        overlay: impl FnOnce(&mut [math::Local]),
+    ) -> Result<Vec<Mat4>> {
         let mut locals = clip.map_or_else(||math::rest_locals(skeleton), |clip|math::sample_locals(skeleton,clip,time));
+        overlay(&mut locals);
         if let Some(previous) = &self.previous {
             for (local, previous) in locals.iter_mut().zip(previous) {
                 local.keep_unkeyed(previous);

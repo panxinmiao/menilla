@@ -606,6 +606,7 @@ impl Stage {
             &self.lights,
             attached,
         )?;
+        offworld::bind_glue_character_grip(&self.scene, root, &appearance.decoded);
         self.effects.register_model(chain, &model)?;
         self.effects.attach(
             &mut self.scene,
@@ -1152,6 +1153,84 @@ pub(super) fn equip_slot(inv: u8) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires installed WoW data and a headless GPU"]
+    fn installed_character_select_redress_changes_only_the_equipped_hand() {
+        let data = std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA");
+        let mut chain = Chain::open(std::path::Path::new(&data)).unwrap();
+        let create = CharCreateCatalog::load(&mut chain).unwrap();
+        let creatures = benilla_formats::load_creature_catalog(&mut chain).unwrap();
+        let mut engine = Engine::default();
+        pollster::block_on(engine.init_headless(320, 240, None)).unwrap();
+        let script = UiScript::new_glue().unwrap();
+        let backdrop = glue::character_select_scene(1).unwrap();
+        script.run(&format!(r#"CreateFrame("ModelFFX","Stage"):SetModel([[{backdrop}]])"#)).unwrap();
+        let mut stage =
+            Stage::load(&engine, &chain, &script.glue_scene().unwrap(), [320, 240]).unwrap();
+        let mut roster = crate::client::tests::character();
+        let mut pose = |character: &Character| -> [Vec<Quat>; 2] {
+            stage
+                .sync_character(
+                    &engine,
+                    &mut chain,
+                    &create,
+                    &creatures,
+                    Some(&select_request(character)),
+                )
+                .unwrap();
+            stage.scene.update(&Input::default(), 0.);
+            let body = stage.character.as_ref().unwrap();
+            let rig = body._decoded.source_rig.as_ref().unwrap();
+            let mixer = stage.scene.animation_mixers.get(body.root).unwrap();
+            let joints = stage_bone_nodes(
+                &stage.scene,
+                &mixer.rig().bones,
+                body._decoded
+                    .bones
+                    .iter()
+                    .take(rig.skeleton.bones.len())
+                    .map(|b| b.name.as_str()),
+            )
+            .unwrap();
+            [(8, 12), (13, 17)].map(|(lo, hi)| {
+                rig.skeleton
+                    .bones
+                    .iter()
+                    .zip(&joints)
+                    .filter(|(bone, _)| (lo..=hi).contains(&bone.key_bone))
+                    .map(|(_, &joint)| {
+                        stage.scene.node(joint).unwrap().transform
+                            .local_affine_override().expect("source-sampled finger")
+                            .to_scale_rotation_translation().1
+                    })
+                    .collect()
+            })
+        };
+        let bare = pose(&roster);
+        assert!(bare.iter().all(|hand| !hand.is_empty()));
+        let changed = |hands: &[Vec<Quat>; 2]| -> [bool; 2] {
+            std::array::from_fn(|i| {
+                hands[i]
+                    .iter()
+                    .zip(&bare[i])
+                    .any(|(a, b)| a.dot(*b).abs() < 0.9999)
+            })
+        };
+        roster.equipment[15].display_id = 2398; // Raider Shortsword
+        roster.equipment[15].inventory_type = 21;
+        assert_eq!(changed(&pose(&roster)), [true, false]);
+        roster.equipment[16] = roster.equipment[15];
+        roster.equipment[16].inventory_type = 22;
+        assert_eq!(changed(&pose(&roster)), [true, true]);
+        roster.equipment[15] = Default::default();
+        assert_eq!(changed(&pose(&roster)), [false, true]);
+        roster.equipment[16].display_id = 18730; // Shield_Round_A_01, on the forearm
+        roster.equipment[16].inventory_type = 14;
+        assert_eq!(changed(&pose(&roster)), [false, false]);
+        roster.equipment[16] = Default::default();
+        assert_eq!(changed(&pose(&roster)), [false, false]);
+    }
+
     #[test]
     fn stage_attachment_indexes_source_bones_instead_of_myth_named_node_order() {
         let mut scene = Scene::new();

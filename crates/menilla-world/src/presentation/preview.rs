@@ -320,7 +320,33 @@ impl ActorPreview {
         model: &PublishedModel,
         decoded: Arc<menilla_assets::DecodedModel>,
     ) -> Result<bool> {
-        self.install_model(engine, model, None, Some(decoded), true)
+        self.set_pane_model_with_equipment(engine, model, decoded, None)
+    }
+
+    /// Freeze the equipment of a copied unit, or use the pane's own assembled props.
+    #[cfg(feature = "ui")]
+    pub fn set_pane_model_with_equipment(
+        &mut self,
+        engine: &Engine,
+        model: &PublishedModel,
+        decoded: Arc<menilla_assets::DecodedModel>,
+        mirror: Option<&crate::runtime::source_equipment::PaneEquipment>,
+    ) -> Result<bool> {
+        if !self.install_model(engine, model, None, Some(decoded), true)? {
+            return Ok(false);
+        }
+        let root = self.root.expect("installed pane root");
+        let equipment = crate::runtime::source_equipment::binding(&self.scene, root);
+        let grip = equipment.map_or([false; 2], |equipment| {
+            if let Some(mirror) = mirror {
+                equipment.apply_pane_copy(&mut self.scene, mirror);
+            }
+            equipment.hand_grip()
+        });
+        if let Some(player) = &self.pane_player {
+            player.set_grip(grip);
+        }
+        Ok(true)
     }
 
     fn install_model(

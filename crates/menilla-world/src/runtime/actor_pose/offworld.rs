@@ -2,6 +2,7 @@
 #[cfg(feature = "ui")]
 pub(crate) mod pane;
 
+use super::source_driver::GripPoses;
 use crate::runtime::{
     pose::{self, EquipmentPose},
     wow_material_animation::SceneClock,
@@ -13,7 +14,7 @@ use myth::{
     resources::Input,
     scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase},
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Install before equipment/material hosts. Portraits freeze by leaving this
 /// same view clock at zero; no Myth action or second animation clock is armed.
@@ -39,6 +40,26 @@ pub fn install_looping_at(
     attached: f64,
 ) -> Result<()> {
     install_inner(scene, root, model, idle, clock, attached, true)
+}
+
+/// A selection/creation body owns one equipment bake per root. Bind its hands
+/// once the attachment hosts have been installed and before the first pose tick.
+pub fn bind_glue_character_grip(scene: &Scene, root: NodeHandle, model: &DecodedModel) {
+    let Some(equipment) = crate::runtime::source_equipment::binding(scene, root) else {
+        return;
+    };
+    let grip = equipment.hand_grip();
+    if grip == [false; 2] {
+        return;
+    }
+    let pose = scene
+        .behavior_instances()
+        .filter(|entry| entry.metadata().owner == BehaviorOwner::Node(root))
+        .find_map(|entry| (entry.logic() as &dyn std::any::Any).downcast_ref::<OffworldPose>());
+    if let Some(pose) = pose {
+        pose.grip
+            .get_or_init(|| (GripPoses::from_model(model), grip));
+    }
 }
 
 fn install_inner(
@@ -90,6 +111,7 @@ fn install_inner(
             pose: EquipmentPose::default(),
             error: None,
             force_loop,
+            grip: OnceLock::new(),
         },
     )?;
     menilla_assets::billboard::claim_source_pose_palette(scene, root)?;
@@ -109,7 +131,9 @@ pub fn sample_at(
     if model.bones.is_empty() {
         return Ok(());
     }
-    bind(scene, root, model, name)?.publish(scene, &mut EquipmentPose::default(), time, global_time)
+    bind(scene, root, model, name)?.publish(
+        scene, &mut EquipmentPose::default(), time, global_time, None,
+    )
 }
 
 /// Retain an inspection cursor through subsequent ordinary animation updates.
@@ -231,6 +255,7 @@ struct OffworldPose {
     pose: EquipmentPose,
     error: Option<String>,
     force_loop: bool,
+    grip: OnceLock<(GripPoses, [bool; 2])>,
 }
 struct BoundPose {
     source: Arc<PreparedRig>,
@@ -248,7 +273,7 @@ impl SceneLogic for FixedPose {
     fn update(&mut self, scene: &mut Scene, _: &Input, _: f32) {
         if let Err(error) = self
             .bound
-            .publish(scene, &mut self.pose, self.time, self.global_time)
+            .publish(scene, &mut self.pose, self.time, self.global_time, None)
         {
             eprintln!("Inspection source pose: {error:#}");
         }
@@ -261,14 +286,20 @@ impl BoundPose {
         pose: &mut EquipmentPose,
         time: f32,
         global_time: f64,
+        grip: Option<&(GripPoses, [bool; 2])>,
     ) -> Result<()> {
-        let models = pose.sample_prop(
+        let models = pose.sample_with_overlay(
             &self.source.skeleton,
             &self.source.globals,
             Some(&self.source.animations[self.clip]),
             time,
             global_time,
             None,
+            |locals| {
+                if let Some((poses, hands)) = grip {
+                    poses.apply(locals, *hands);
+                }
+            },
         )?;
         self.write_joints(scene, &models)
     }
@@ -296,7 +327,8 @@ impl SceneLogic for OffworldPose {
             clip.duration,
             self.force_loop || clip.looping,
         );
-        if let Err(error) = self.bound.publish(scene, &mut self.pose, time, now) {
+        if let Err(error) = self.bound.publish(scene, &mut self.pose, time, now, self.grip.get())
+        {
             if self.error.is_none() {
                 eprintln!("UI source pose: {error:#}");
             }

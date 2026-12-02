@@ -182,11 +182,15 @@ impl DressUp {
             }
             let stored = self.panes.get_mut(&pane.handle).expect("dress-up renderer");
             let copy = (subject, pane.builds);
-            if stored.copy != Some(copy) {
-                if !stored
-                    .preview
-                    .set_pane_model(engine, model, decoded.clone())?
-                {
+            let swapped = matches!(subject, Subject::Unit(unit, _) if frame.sheath_swaps.contains(&unit.guid));
+            if stored.copy != Some(copy) || swapped {
+                let equipment = match subject {
+                    Subject::Unit(unit, _) => world.client_actor_pane_equipment(engine, unit.guid),
+                    _ => None,
+                };
+                if !stored.preview.set_pane_model_with_equipment(
+                    engine, model, decoded.clone(), equipment.as_ref(),
+                )? {
                     return Ok(());
                 }
                 spawned = true;

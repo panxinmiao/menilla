@@ -43,7 +43,6 @@
   ],
   "remaining_differences": [
     "Ghost selection uses the exact ghost lighting rig and FFX pin, but the source visual kit 989 char-proc tint/alpha and its attachment effects are not instantiated yet.",
-    "The source Held HandsClosed masked pose overlay is not yet installed by the offworld standing owner. Visible held item geometry and source placement are prepared, but grip pose parity is incomplete.",
     "Guild tabards initially retain their own art; the source guild-query and returned crest redress path is not connected to this renderer yet.",
     "Source flags 5 permits loose M2 names and substitutes the reference ErrorCube on a load failure. The current owner resolves actual read-only Chain/MPQ model names and reports a load error; those fallback/loose-file semantics are incomplete.",
     "A hidden retained stage stops its clocks and is not rendered, but the current owner still evaluates a dt=0 Scene update instead of parking all source animation/emitter readers. This has not been accepted as the source AnimParked work policy.",
@@ -52,6 +51,16 @@
     "Compilation and the orthographic CPU contract are separate from installed-MPQ/GPU/OS-input acceptance. No whole-client visual parity is claimed here."
   ],
   "validation": {
+    "standing_hand_grip": {
+      "upstream": "010f9e49b96c96a4612bd456380e38f2f2074656",
+      "source_files": [
+        "crates/benilla-app/src/entities/attach/preview.rs",
+        "crates/benilla-app/src/portrait/glue_booth.rs",
+        "crates/benilla-app/src/portrait/booth.rs"
+      ],
+      "binding": "The select/create standing character applies HandsClosed to the finger subtrees whose hand sockets its own equipment occupies. Re-dress updates the hands and preserves the standing animation clock.",
+      "test": "client::glue_scene::tests::installed_character_select_redress_changes_only_the_equipped_hand"
+    },
     "cpu_selectors": [
       "client::glue_scene::tests::orthographic_model_frame_maps_the_authored_layout_to_the_pane_corners",
       "client::glue_scene::tests::stage_attachment_indexes_source_bones_instead_of_myth_named_node_order"

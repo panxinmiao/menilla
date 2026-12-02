@@ -295,3 +295,149 @@ fn installed_native_stock_backpack_ctrl_click_fits_robe_and_resets_to_worn_shirt
             | menilla_session::ClientCommand::UseItem { .. }
     )));
 }
+
+#[test]
+#[ignore = "requires installed stock DressUpFrame and a headless GPU; MemoryNet"]
+fn installed_dressing_room_closes_only_the_hand_that_holds_a_weapon() {
+    let (mut client, mut engine, mut elapsed, harness, _) = transfer_fixture_at_size(
+        Destination {
+            map: 0,
+            position: [-8949.95, -132.493, 83.5312],
+            orientation: 0.,
+            label: "stock hand grip",
+        },
+        None,
+        [],
+        (1024, 768),
+    );
+    // Use the same installed Raider Shortsword mesh on either hand so each trial
+    // differs only by the requested inventory lane.
+    for (entry, inventory_type) in [(2496, 21), (900001, 22)] {
+        let mut item = crate::client::tests::item_info("Fitting-room shortsword");
+        item.class = 2;
+        item.subclass = 7;
+        item.display_info_id = 2398;
+        item.inventory_type = inventory_type;
+        item.sheath = 3;
+        harness
+            .events
+            .send(SessionEvent::ItemTemplate {
+                entry,
+                info: Some(Box::new(item)),
+            })
+            .unwrap();
+    }
+    step(&mut client, &mut engine, &mut elapsed);
+    stock(
+        &mut client,
+        "ShowUIPanel(DressUpFrame); DressUpModel:SetUnit('player')",
+    );
+    let handle = client
+        .session
+        .world_ui
+        .as_ref()
+        .unwrap()
+        .script
+        .frame_handle("DressUpModel")
+        .unwrap();
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "dressing room published",
+        |client| {
+            let ui = client.session.world_ui.as_ref().unwrap();
+            ui.dressup_texture(handle).is_some()
+        },
+    );
+
+    let mut sample = |client: &mut Client, engine: &mut Engine, trial: &str, name: &str| {
+        stock(client, trial);
+        // Let the copied body and its socket children publish, then seek the same
+        // single-variation Stop at its open-handed first frame in every copy.
+        for _ in 0..3 {
+            step_with_clocks(client, engine, &mut elapsed, Duration::ZERO, 0.);
+        }
+        stock(
+            client,
+            "DressUpModel:SetRotation(0); DressUpModel:SetSequenceTime(3, 0)",
+        );
+        step_with_clocks(client, engine, &mut elapsed, Duration::ZERO, 0.);
+        let ui = client.session.world_ui.as_ref().unwrap();
+        let arm = ui.script.character_pane(handle).unwrap().copy.unwrap().arm;
+        assert_eq!((arm.anim_id, arm.offset_ms), (3, 0));
+        let texture = ui.dressup_texture(handle).unwrap();
+        assert!(ui.draws.iter().any(|draw| draw.texture == texture));
+        capture(client, engine, name);
+        engine.renderer.readback_pixels().unwrap()
+    };
+    let bare = sample(
+        &mut client,
+        &mut engine,
+        "DressUpModel:Undress()",
+        "grip-bare",
+    );
+    render_stock_pane_control(&mut client, &mut engine, |ui| {
+        ui.set_dressup_preview(handle, None)
+    });
+    let backdrop = engine.renderer.readback_pixels().unwrap();
+    capture(&client, &mut engine, "grip-backdrop");
+    let main = sample(
+        &mut client,
+        &mut engine,
+        "DressUpModel:TryOn(2496)",
+        "grip-main",
+    );
+    let off = sample(
+        &mut client,
+        &mut engine,
+        "DressUpModel:Undress(); DressUpModel:TryOn(900001)",
+        "grip-off",
+    );
+    let reset = sample(
+        &mut client,
+        &mut engine,
+        "DressUpModel:Undress()",
+        "grip-reset",
+    );
+    let ui = client.session.world_ui.as_mut().unwrap();
+    let (left, bottom, right, top): (f32, f32, f32, f32) = ui.script.eval(
+        "local f=DressUpModel local k=f:GetEffectiveScale() return f:GetLeft()*k,f:GetBottom()*k,f:GetRight()*k,f:GetTop()*k"
+    ).unwrap();
+    let (width, height) = engine.size();
+    let sy = height as f32 / 768.;
+    let sx = sy * ui.source_screen().stretch;
+    let (left, right) = ((left * sx) as u32, (right * sx) as u32);
+    let (top, bottom) = (((768. - top) * sy) as u32, ((768. - bottom) * sy) as u32);
+    let middle = (left + right) / 2;
+    let differs =
+        |a: &[u8], b: &[u8], i: usize, limit: u8| (i..i + 3).any(|k| a[k].abs_diff(b[k]) > limit);
+    // A newly drawn sword can only cover additional pixels. A formerly opaque
+    // finger that now reveals the original background demonstrates a changed hand.
+    // Viewed from the front, the model's right hand is on the left of the image.
+    let vacated = |armed: &[u8]| {
+        let mut hands = [0; 2];
+        for y in top + (bottom - top) / 3..top + (bottom - top) * 2 / 3 {
+            for x in left..right {
+                let i = ((y * width + x) * 4) as usize;
+                if differs(&bare, &backdrop, i, 24) && !differs(armed, &backdrop, i, 1) {
+                    hands[usize::from(x >= middle)] += 1;
+                }
+            }
+        }
+        hands
+    };
+    let (main_hand, off_hand, open_again) = (vacated(&main), vacated(&off), vacated(&reset));
+    eprintln!(
+        "DressUpModel finger silhouettes cleared [right,left]: main={main_hand:?} off={off_hand:?} unequipped={open_again:?}"
+    );
+    assert!(
+        main_hand[0] > 4 && main_hand[1] == 0,
+        "main-hand trial {main_hand:?}"
+    );
+    assert!(
+        off_hand[1] > 4 && off_hand[0] == 0,
+        "off-hand trial {off_hand:?}"
+    );
+    assert_eq!(open_again, [0, 0], "unequip restores both open hands");
+}
