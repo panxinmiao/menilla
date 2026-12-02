@@ -56,6 +56,7 @@ pub(super) struct DeathState {
 pub(super) enum Notice {
     Signal(&'static str),
     Resurrect(String),
+    Skinned(bool),
     XpLoss(i64),
     Ghost(bool),
     GhostEdge(bool),
@@ -67,6 +68,9 @@ impl Notice {
             Self::Signal(event) => script.fire_event(event, vec![]),
             Self::Resurrect(name) => {
                 script.fire_event("RESURRECT_REQUEST", vec![ScriptValue::Str(name)])
+            }
+            Self::Skinned(free_repop) => {
+                script.fire_event("PLAYER_SKINNED", vec![ScriptValue::Int(i64::from(free_repop))])
             }
             Self::XpLoss(cost) => {
                 script.fire_event("CONFIRM_XP_LOSS", vec![ScriptValue::Int(cost)])

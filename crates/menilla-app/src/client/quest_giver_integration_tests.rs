@@ -56,9 +56,20 @@ fn trace(s: &mut NativeSession) {
 #[test]
 #[ignore = "requires installed MPQ via MYTH_WOW_DATA; MemoryNet only"]
 fn installed_questgiver_select_accept_reward_and_server_authority() {
-    let (mut s, h, mut t) = setup();
+    let profile =
+        std::env::temp_dir().join(format!("menilla-quest-log-{:016x}", rand::random::<u64>()));
+    let (mut s, h, mut t) =
+        super::casting_integration_tests::setup_with_state(Some(profile.clone()));
+    s.set_interface_covered(false);
     near(&mut s, &h, &mut t);
     trace(&mut s);
+    lua::<()>(&mut s, r#"
+        local box = ChatFrameEditBox
+        box.chatFrame = DEFAULT_CHAT_FRAME
+        box:SetText('/chatlog')
+        ChatEdit_ParseText(box, 1)
+        assert(LoggingChat() == 1)
+    "#);
     h.commands.try_iter().for_each(drop);
     send(
         &h,
@@ -90,7 +101,14 @@ fn installed_questgiver_select_accept_reward_and_server_authority() {
         "QUEST_GREETING,QUEST_FINISHED,QUEST_DETAIL",
         "replacing the same giver clears/releases it before the new panel event"
     );
-    lua::<()>(&mut s, "AcceptQuest();AcceptQuest()");
+    for _ in 0..120 {
+        if lua::<bool>(&mut s, "return QuestFrameAcceptButton:IsEnabled() == 1") {
+            break;
+        }
+        pump(&mut s, &mut t);
+    }
+    lua::<()>(&mut s, "assert(QuestFrameAcceptButton:IsVisible());QuestFrameAcceptButton:Click()");
+    lua::<()>(&mut s, "AcceptQuest()");
     assert_eq!(h.commands.try_iter().filter(|c|matches!(c,ClientCommand::QuestgiverAccept{npc,quest} if *npc==ENEMY&&*quest==QUEST)).count(),1);
     assert!(s.shared.borrow().quest_giver.npc.is_none());
     assert_eq!(
@@ -107,6 +125,9 @@ fn installed_questgiver_select_accept_reward_and_server_authority() {
         .fields
         .player_money();
     template(&h, REWARD, info(&s, "Received Reward Template"));
+    let slot = benilla_protocol::messages::field::FIELD_PLAYER_QUEST_LOG_1_1;
+    send(&h, values(ME, &[(slot, QUEST)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
     send(
         &h,
         SessionEvent::QuestTemplate(Box::new(super::quest_giver::tests::test_template(
@@ -136,7 +157,8 @@ fn installed_questgiver_select_accept_reward_and_server_authority() {
     );
     pump(&mut s, &mut t);
     assert_eq!(lua::<u32>(&mut s, "return GetNumQuestChoices()"), 1);
-    lua::<()>(&mut s, "GetQuestReward(1);GetQuestReward(1)");
+    lua::<()>(&mut s, "QuestRewardItem1:Click();QuestFrameCompleteQuestButton:Click()");
+    lua::<()>(&mut s, "GetQuestReward(1)");
     assert_eq!(h.commands.try_iter().filter(|c|matches!(c,ClientCommand::QuestgiverChooseReward{npc,quest,choice:0} if *npc==ENEMY&&*quest==QUEST)).count(),1);
     send(
         &h,
@@ -160,12 +182,25 @@ fn installed_questgiver_select_accept_reward_and_server_authority() {
         original_money,
         "quest packets never grant coin locally"
     );
-    let (count,accepted,ended):(u32,bool,bool)=lua(&mut s,"local seen=false;for _,text in P9Q.chat do if string.find(text,'An Actual Quest Panel',1,true) then seen=true end end return table.getn(P9Q.chat),seen,P9Q.events[table.getn(P9Q.events)]=='QUEST_FINISHED'");
-    assert!(
-        count >= 3 && accepted && ended,
-        "completion/XP/money/reward chat and close must reach stock VM"
-    );
+    lua::<()>(&mut s, r#"
+        assert(P9Q.chat[1] == format(ERR_QUEST_ACCEPTED_S, 'An Actual Quest Panel'))
+        assert(P9Q.chat[2] == format(ERR_QUEST_COMPLETE_S, 'An Actual Quest Panel'))
+        assert(P9Q.chat[3] == format(ERR_QUEST_REWARD_EXP_I, 123))
+        assert(P9Q.chat[4] == format(ERR_QUEST_REWARD_MONEY_S, format('1 %s, 30 %s, 5 %s', GOLD, SILVER, COPPER)))
+        assert(string.find(P9Q.chat[5], '|Hitem:941002:0:0:0|h[Received Reward Template]|h', 1, true))
+        assert(table.getn(P9Q.chat) == 5)
+        assert(P9Q.events[table.getn(P9Q.events)] == 'QUEST_FINISHED')
+    "#);
     assert!(s.shared.borrow().quest_statuses.reask_epoch() > 0);
+    let displayed: Vec<String> = lua(&mut s, "return P9Q.chat");
+    s.shutdown().unwrap();
+    let logged = std::fs::read_to_string(profile.join("Logs/WoWChatLog.txt")).unwrap();
+    let lines: Vec<_> = logged
+        .lines()
+        .map(|line| line.split_once("  ").unwrap().1)
+        .collect();
+    std::fs::remove_dir_all(&profile).unwrap();
+    assert_eq!(lines, displayed, "quest acceptance and turn-in chat log");
 }
 #[test]
 #[ignore = "requires installed MPQ via MYTH_WOW_DATA; MemoryNet only"]

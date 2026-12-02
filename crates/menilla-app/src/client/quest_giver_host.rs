@@ -573,10 +573,10 @@ impl ClientHost {
         }
         let kind = record.map_or(benilla_ui::messages::MsgKind::Error, |r| r.kind);
         let (event, args) = match kind {
-            benilla_ui::messages::MsgKind::Chat => (
-                "CHAT_MSG_SYSTEM",
-                benilla_ui::script::system_chat_args(text),
-            ),
+            benilla_ui::messages::MsgKind::Chat => {
+                super::chat::system_line(script, &self.shared, text);
+                return;
+            }
             benilla_ui::messages::MsgKind::Info => {
                 ("UI_INFO_MESSAGE", vec![ScriptValue::Str(text)])
             }

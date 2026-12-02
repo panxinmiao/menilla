@@ -611,28 +611,19 @@ fn installed_item_use_sends_real_item_commit_and_server_go_owns_cooldown() {
     assert_eq!((count, health), (4, 90));
 }
 
-#[test]
-#[ignore = "requires installed MPQs (MYTH_WOW_DATA); explicit click harness, no GPU/OS/account/server"]
-fn installed_right_click_loot_coin_bind_take_and_close_wait_for_server() {
+fn right_click_lootable_corpse(s: &mut NativeSession, h: &tests::Harness, t: &mut Duration) {
     use benilla_ui::script::{ClickCall, ClickMode, ScriptCall};
-    let (mut s, h, mut t) = setup();
-    trace(&mut s);
-    let mut loot_info = info(&s, "P7 bound loot");
-    loot_info.quality = 3;
-    loot_info.bonding = 1;
-    let display = loot_info.display_info_id;
-    template(&h, ENTRY, loot_info);
     send(
-        &h,
+        h,
         SessionEvent::ObjectMove {
             guid: ENEMY,
             position: [0.5, 0., 0.],
             orientation: 0.,
         },
     );
-    send(&h, values(ENEMY, &[(22, 0), (143, 1)]));
-    send(&h, SessionEvent::ObjectUpdateEnd);
-    pump(&mut s, &mut t);
+    send(h, values(ENEMY, &[(22, 0), (143, 1)]));
+    send(h, SessionEvent::ObjectUpdateEnd);
+    pump(s, t);
     h.commands.try_iter().for_each(drop);
     {
         let ui = s.world_ui.as_mut().unwrap();
@@ -668,6 +659,164 @@ fn installed_right_click_loot_coin_bind_take_and_close_wait_for_server() {
             .any(|c| matches!(c, ClientCommand::Loot { guid: ENEMY })),
         "{sent:?}"
     );
+}
+
+#[test]
+#[ignore = "requires installed FrameXML via MYTH_WOW_DATA; MemoryNet only"]
+fn installed_server_posture_closes_loot_at_the_sit_packet() {
+    use benilla_protocol::messages::{CHAT_MSG_MONSTER_SAY, ChatMessage, loot_type};
+
+    let (mut s, h, mut t) = setup();
+    s.set_interface_covered(false);
+    right_click_lootable_corpse(&mut s, &h, &mut t);
+    send(
+        &h,
+        SessionEvent::LootResponse {
+            guid: ENEMY,
+            loot_type: loot_type::CORPSE,
+            gold: 15,
+            items: vec![],
+        },
+    );
+    pump(&mut s, &mut t);
+    lua::<()>(
+        &mut s,
+        r#"
+        assert(LootFrame:IsShown() and GetNumLootItems() == 1)
+        PostureEvents = {}
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("LOOT_CLOSED")
+        f:RegisterEvent("CHAT_MSG_MONSTER_SAY")
+        f:SetScript("OnEvent", function()
+            local record = event
+            if event == "CHAT_MSG_MONSTER_SAY" then record = record .. "/" .. GetNumLootItems() end
+            table.insert(PostureEvents, record)
+        end)
+    "#,
+    );
+    h.commands.try_iter().for_each(drop);
+
+    send(&h, SessionEvent::StandStateUpdate { state: 0 });
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        "return LootFrame:IsShown() and GetNumLootItems() == 1"
+    ));
+    send(&h, SessionEvent::StandStateUpdate { state: 1 });
+    send(
+        &h,
+        SessionEvent::Chat(ChatMessage {
+            chat_type: CHAT_MSG_MONSTER_SAY,
+            language: 0,
+            sender_guid: ENEMY,
+            target_guid: 0,
+            sender_name: Some("Boar".into()),
+            channel: None,
+            text: "heard".into(),
+            chat_tag: 0,
+        }),
+    );
+    send(&h, SessionEvent::StandStateUpdate { state: 0 });
+    pump(&mut s, &mut t);
+    assert_eq!(
+        lua::<String>(&mut s, "return table.concat(PostureEvents, ',')"),
+        "LOOT_CLOSED,CHAT_MSG_MONSTER_SAY/0"
+    );
+    assert!(lua::<bool>(&mut s, "return not LootFrame:IsShown()"));
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert_eq!(
+        sent.iter()
+            .filter(|c| matches!(c, ClientCommand::LootRelease { guid: ENEMY }))
+            .count(),
+        1
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|c| matches!(c, ClientCommand::StandStateChange { .. }))
+    );
+}
+
+#[test]
+#[ignore = "requires installed player DBCs via MYTH_WOW_DATA; MemoryNet only"]
+fn installed_server_posture_stops_attack_and_stows_even_without_a_ui() {
+    let (mut s, h, mut t) = setup();
+    s.world_ui.take();
+    let unit = {
+        let mut shared = s.shared.borrow_mut();
+        let SharedState {
+            objects, sheaths, ..
+        } = &mut *shared;
+        let input = sheaths
+            .input(objects, ME, &s.catalogs.classes, false)
+            .unwrap();
+        input.unit.borrow_mut().committed.set_now(1, 0, true);
+        input.unit
+    };
+    send(
+        &h,
+        SessionEvent::AttackStart {
+            attacker: ME,
+            victim: ENEMY,
+        },
+    );
+    send(&h, SessionEvent::StandStateUpdate { state: 2 });
+    pump(&mut s, &mut t);
+    assert_eq!(s.controller().borrow().stand_state(0), 2);
+    assert!(
+        unit.borrow().request.is_none(),
+        "a chair permits drawn weapons"
+    );
+    assert_eq!(
+        h.commands
+            .try_iter()
+            .filter(|c| matches!(c, ClientCommand::AttackStop))
+            .count(),
+        1
+    );
+
+    send(
+        &h,
+        SessionEvent::AttackStop {
+            attacker: ME,
+            victim: ENEMY,
+        },
+    );
+    send(&h, SessionEvent::StandStateUpdate { state: 1 });
+    pump(&mut s, &mut t);
+    let stow = unit.borrow_mut().request.take().unwrap();
+    assert_eq!((stow.state, stow.ceremony), (0, false));
+
+    // A repeated sit still stows drawn weapons but leaves an intervening swing alone.
+    send(
+        &h,
+        SessionEvent::AttackStart {
+            attacker: ME,
+            victim: ENEMY,
+        },
+    );
+    send(&h, SessionEvent::StandStateUpdate { state: 1 });
+    send(&h, SessionEvent::StandStateUpdate { state: 0 });
+    pump(&mut s, &mut t);
+    assert_eq!(unit.borrow().request.unwrap().state, 0);
+    assert_eq!(s.controller().borrow().stand_state(1), 0);
+    assert!(!h.commands.try_iter().any(|c| matches!(
+        c,
+        ClientCommand::AttackStop | ClientCommand::StandStateChange { .. }
+    )));
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); explicit click harness, no GPU/OS/account/server"]
+fn installed_right_click_loot_coin_bind_take_and_close_wait_for_server() {
+    let (mut s, h, mut t) = setup();
+    trace(&mut s);
+    let mut loot_info = info(&s, "P7 bound loot");
+    loot_info.quality = 3;
+    loot_info.bonding = 1;
+    let display = loot_info.display_info_id;
+    template(&h, ENTRY, loot_info);
+    right_click_lootable_corpse(&mut s, &h, &mut t);
     assert_eq!(lua::<u32>(&mut s, "return GetNumLootItems()"), 0);
     assert!(s.actor_combat_frame(ME).is_some_and(|f| f.looting));
     send(

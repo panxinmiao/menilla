@@ -99,18 +99,19 @@ impl ClientHost {
         }
     }
 }
-impl NativeSession {
-    pub(crate) fn request_sheath(&self, guid: u64, state: u8) {
-        let mut s = self.shared.borrow_mut();
-        let super::host::SharedState {
-            sheaths, objects, ..
-        } = &mut *s;
-        if let Some(input) = sheaths.input(objects, guid, &self.catalogs.classes, false) {
-            input.unit.borrow_mut().request = Some(SheathRequest {
+impl super::host::SharedState {
+    pub(super) fn request_sheath(&mut self, guid: u64, state: u8) {
+        if self.objects.object(guid).is_some_and(|object| object.is_unit()) {
+            self.sheaths.0.entry(guid).or_default().borrow_mut().request = Some(SheathRequest {
                 state,
                 ceremony: false,
             });
         }
+    }
+}
+impl NativeSession {
+    pub(crate) fn request_sheath(&self, guid: u64, state: u8) {
+        self.shared.borrow_mut().request_sheath(guid, state);
     }
     pub(crate) fn take_sheath_events(&self) -> Vec<(u64, source::Wielded, SheathEvent)> {
         let s = self.shared.borrow();

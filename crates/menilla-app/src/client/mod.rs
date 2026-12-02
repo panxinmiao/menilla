@@ -133,6 +133,7 @@ mod talent_host;
 mod minimap_host;
 mod world_dialog;
 mod world_map;
+mod world_messages;
 mod world_tooltip;
 pub(crate) mod zone_text;
 mod world_services;
@@ -157,7 +158,7 @@ use menilla_session::{
 use menilla_world::ui::{StockUi, cursor::stock::CursorFiles, source_text};
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
     rc::Rc,
     sync::{Arc, atomic::Ordering},
@@ -348,6 +349,7 @@ pub struct NativeSession {
     attack_lane: Vec<(u64, AttackDebt)>,
     combat_lane: Vec<(u64, combat_lane::CombatNotice)>,
     item_lane: Vec<(u64, relation_host::PacketNotice)>,
+    world_messages: VecDeque<(u64, world_messages::WorldMessage)>,
     names_watch: names_watch::NamesWatch,
     cache_identity: cache_identity::CacheIdentity,
     camera_pose_file: Option<PathBuf>,
@@ -595,6 +597,7 @@ impl NativeSession {
             attack_lane: Vec::new(),
             combat_lane: Vec::new(),
             item_lane: Vec::new(),
+            world_messages: VecDeque::new(),
             names_watch: Default::default(),
             cache_identity: Default::default(),
             camera_pose_file: None,
@@ -2360,6 +2363,7 @@ impl NativeSession {
             let name_handled = name_debts.is_some();
             let social_handled = self.observe_social_event(event);
             let chat_handled = self.observe_chat_event(event);
+            let world_message_handled = self.observe_world_message(event);
             for debt in name_debts.into_iter().flatten() {
                 if debt.is_notice() {
                     self.name_lane
@@ -2582,6 +2586,7 @@ impl NativeSession {
                 && !control_handled
                 && !far_sight_handled
                 && !chat_handled
+                && !world_message_handled
                 && !name_handled
                 && !reputation_handled
                 && !group_handled
@@ -3061,12 +3066,13 @@ impl NativeSession {
         self.flush_world_services();
         // Warm the selected map even if the first packet burst has yet to arrive.
         self.open_picked_world(bindings, &mut output)?;
-        // A reload's arrival is on the same notice lane even with no inbound
-        // packet this frame. It never needs a synthetic packet to reach UiDrain.
+        // A reload's arrival and messages held until the loading cover drops
+        // can become ready without another inbound packet.
         if self
             .item_lane
             .iter()
             .any(|(_, notice)| matches!(notice, relation_host::PacketNotice::UiReload(_)))
+            || self.world_message_ready()
         {
             let notices_started = clock();
             self.drain_ui_notices(bindings, &mut output);

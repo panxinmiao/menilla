@@ -262,6 +262,10 @@ impl NativeSession {
                 .map(|(at, n)| (at, N::Combat(n))),
         );
         ordered.append(&mut self.item_lane);
+        while self.world_message_ready() {
+            let (at, message) = self.world_messages.pop_front().unwrap();
+            ordered.push((at, N::WorldMessage(message)));
+        }
         ordered.sort_by_key(|(at, _)| *at);
         for (at, debt) in ordered {
             if let Some(ui) = &mut self.world_ui {
@@ -479,6 +483,15 @@ impl NativeSession {
                         }
                     }
                     N::Death(n) => self.deliver_death_notice(n),
+                    N::WorldMessage(message) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.hosted(&mut ui.host, |script| {
+                                script.with_input_events(benilla_ui::script::InputEvents::NONE, |s| {
+                                    message.fire(s, &self.shared);
+                                });
+                            });
+                        }
+                    }
                     N::WorldDialog(notice) => self.deliver_world_dialog(notice),
                     N::WorldService(event) => self.deliver_world_service(event),
                     N::Minimap(event) => self.deliver_minimap(event),

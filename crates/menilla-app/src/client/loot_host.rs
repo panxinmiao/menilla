@@ -169,6 +169,11 @@ impl ClientHost {
             script.signal_point(self);
         }
     }
+    pub(crate) fn loot_move_without_vm(&mut self) {
+        if loot_target_held(&self.shared.borrow().loot_latch) {
+            self.loot_precast_end_without_vm(true);
+        }
+    }
     pub(crate) fn loot_precast_end_here(&mut self, script: &mut UiScript, moving: bool) {
         // Unlike OnMoveInput, a matched precast end tests the open window,
         // not IsLooting's latch. A releasing refusal may have cleared only it.

@@ -463,6 +463,14 @@ impl SelfController {
     pub fn stand_state(&self, descriptor: u8) -> u8 {
         self.stand_pending.unwrap_or(descriptor)
     }
+    /// Apply the active player's posture until the descriptor confirms it.
+    pub(crate) fn apply_stand_state(&mut self, state: u8, descriptor: u8) -> bool {
+        if self.stand_state(descriptor) == state {
+            return false;
+        }
+        self.stand_pending = Some(state);
+        true
+    }
     /// Change standing posture during a synchronous stock UI call.
     pub(crate) fn emote_posture(
         &mut self,
@@ -487,11 +495,7 @@ impl SelfController {
         let _ = sender.send(ClientCommand::StandStateChange {
             state: u32::from(state),
         });
-        if self.stand_state(fields.unit_stand_state()) == state {
-            return false;
-        }
-        self.stand_pending = Some(state);
-        state != 0
+        self.apply_stand_state(state, fields.unit_stand_state()) && state != 0
     }
 
     /// The idle timer uses the active player even when a different body is controlled.

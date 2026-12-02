@@ -32,6 +32,7 @@ pub(super) enum FieldNotice {
 pub(super) enum PacketNotice {
     /// UI_Init queued this before the frame's inbound packets and feeds.
     UiReload(u64),
+    WorldMessage(super::world_messages::WorldMessage),
     Death(super::death::Notice),
     Field(FieldNotice),
     Reputation(super::reputation_host::ReputationNotice),

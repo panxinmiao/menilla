@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-//! Stock inspect and duel over the live unit store and the packet-place UI lane.
+//! Stock player posture, inspect and duel over the live unit store and packet-place UI lane.
 
 use std::time::Duration;
 
@@ -115,6 +115,7 @@ impl PlayerInteractions {
 }
 
 pub(super) enum Notice {
+    StandState(u8),
     InspectHonor(InspectHonorStats),
     DuelRequested {
         flag: u64,
@@ -139,6 +140,7 @@ pub(super) enum Notice {
 impl Notice {
     pub(super) fn from_packet(event: &SessionEvent) -> Option<Self> {
         Some(match event {
+            SessionEvent::StandStateUpdate { state } => Self::StandState(*state),
             SessionEvent::InspectHonorStats(honor) => Self::InspectHonor(honor.clone()),
             SessionEvent::DuelRequested {
                 arbiter,
@@ -329,6 +331,7 @@ impl ClientHost {
         notice: Notice,
     ) {
         match notice {
+            Notice::StandState(state) => self.apply_server_posture(script, state),
             Notice::InspectHonor(honor) => {
                 let received = self.shared.borrow_mut().players.receive_honor(&honor);
                 if let (true, Some(script)) = (received, script) {
@@ -430,6 +433,31 @@ impl ClientHost {
                     self.duel_line(script, "DUEL_COUNTDOWN", &[Arg::D(i64::from(seconds))]);
                 }
             }
+        }
+    }
+
+    /// HandleStandStateUpdatePacket applies locally, without the input refusal gates or a reply.
+    fn apply_server_posture(&mut self, script: Option<&mut UiScript>, state: u8) {
+        let (guid, leave, stow) = {
+            let shared = self.shared.borrow();
+            let Some(guid) = shared.objects.active_player() else { return };
+            let Some(player) = shared.objects.object(guid) else { return };
+            let changed = shared.controller.borrow_mut()
+                .apply_stand_state(state, player.fields.unit_stand_state());
+            let drawn = shared.sheaths.state(guid, 0) != 0;
+            (guid, changed && state != 0, drawn && !matches!(state, 0 | 2))
+        };
+        if leave {
+            if let Some(script) = script {
+                self.loot_move_here(script);
+                self.stop_attack_here(script);
+            } else {
+                self.loot_move_without_vm();
+                self.stop_attack_without_vm();
+            }
+        }
+        if stow {
+            self.shared.borrow_mut().request_sheath(guid, 0);
         }
     }
 
