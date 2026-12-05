@@ -280,6 +280,27 @@ impl WorldView {
                     .map(|w| Vec3::from(w.translation))
             })
     }
+    /// Resolve the current pose of an actor or its mounted audio source.
+    pub fn client_audio_source_position(
+        &self,
+        engine: &Engine,
+        entity: NodeHandle,
+    ) -> Option<[f32; 3]> {
+        let scene = engine.scene_manager.get_scene(self.scene_handle)?;
+        if self.actor_entity(entity).is_none() {
+            // The mount lifecycle attaches the mount root directly to its actor.
+            let rider = scene.node(entity)?.parent()?;
+            if self.actor_entity(rider)?.mount.visual.as_ref()?.root != entity {
+                return None;
+            }
+        }
+        Some(
+            crate::runtime::source_visibility::live_world(scene, entity)?
+                .translation
+                .to_array(),
+        )
+    }
+
     pub fn client_actor_audio_environment(
         &self,
         engine: &Engine,

@@ -2199,33 +2199,14 @@ impl Client {
         }
         self.profile
             .record("client_render", render_started.elapsed());
-        let positions = self
-            .world
-            .as_ref()
-            .map(|world| {
-                world
-                    .client_actor_entities()
-                    .into_iter()
-                    .flat_map(|actor| {
-                        let source = |entity, position| {
-                            (
-                                crate::sound::source_channels::SourceSoundOwner {
-                                    scene: world.client_actor_scene_handle(),
-                                    entity,
-                                },
-                                position,
-                            )
-                        };
-                        let body = world.client_actor_entity_world(engine, actor.entity)
-                            .map(|transform| source(actor.entity, transform.translation.to_array()));
-                        let mount = world.client_mount_model_frame(engine, actor.entity)
-                            .map(|frame| source(frame.model.entity, frame.model.origin.to_array()));
-                        body.into_iter().chain(mount)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.audio.source_pump(&positions);
+        let world = self.world.as_ref();
+        self.audio.source_pump(|source| {
+            let world = world?;
+            if source.scene != world.client_actor_scene_handle() {
+                return None;
+            }
+            world.client_audio_source_position(engine, source.entity)
+        });
         self.profile
             .counter("framebuffer_width", u64::from(engine.size().0));
         self.profile

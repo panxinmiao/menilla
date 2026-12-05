@@ -212,7 +212,7 @@ mod tests {
         let voice = loops.classes[0].as_ref().unwrap().voice.unwrap();
         assert_eq!(audio.source_channels.channels[&voice].gain, 0.);
         loops.apply(&mut audio, Vec3::ZERO, river(1111), 5.);
-        audio.source_pump(&Default::default());
+        audio.source_pump(|_| None);
         let channel = &audio.source_channels.channels[&voice];
         assert!(channel.looping && channel.category == Bus::Ambience);
         assert_eq!(channel.gain, 1.);

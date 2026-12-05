@@ -667,6 +667,19 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
     assert_eq!(rider_animation(&view), Some(select::MOUNT));
     let frame = view.client_mount_model_frame(&engine, entity).unwrap();
     assert_eq!(frame.model.entity, horse);
+    assert_eq!(
+        view.client_audio_source_position(&engine, horse),
+        Some(frame.model.origin.to_array())
+    );
+    assert_eq!(
+        view.client_audio_source_position(&engine, entity),
+        view.client_actor_entity_world(&engine, entity)
+            .map(|pose| pose.translation.to_array())
+    );
+    assert!(
+        view.client_audio_source_position(&engine, body_seat)
+            .is_none()
+    );
     assert_eq!(frame.model.display, Some(HORSE_DISPLAY));
     assert_eq!(frame.display_scale, scale);
     assert_eq!(
@@ -817,6 +830,7 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
     }
     assert!(!view.client_actor_has_mount(RIDER));
     assert!(view.client_mount_model_frame(&engine, entity).is_none());
+    assert!(view.client_audio_source_position(&engine, horse).is_none());
     assert!(view.drain_client_mount_model_audio_events(entity).is_none());
     assert_eq!(view.client_actor_root(RIDER), Some(rider));
     let scene = engine.scene_manager.active_scene().unwrap();

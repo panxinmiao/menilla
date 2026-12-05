@@ -138,7 +138,7 @@ fn installed_greeting_opens_at_the_camera_and_pumps_at_the_audio_listener() {
     audio.set_listener(far, [0., 0., 0., 1.]);
     assert!(start(&mut audio, near).is_some());
     assert!(audio.source_greeting_playing(speaker));
-    audio.source_pump(&BTreeMap::from([(speaker, near)]));
+    audio.source_pump(|owner| (owner == speaker).then_some(near));
     assert!(!audio.source_greeting_playing(speaker));
 }
 
@@ -207,7 +207,7 @@ fn installed_world_hold_preserves_draws_and_the_exertion_bus_reopens_only_after_
         !audio.engine.voice_active(first),
         "the real sample ended, not a simulated source timeout"
     );
-    audio.source_pump(&BTreeMap::new());
+    audio.source_pump(|_| None);
     assert!(
         audio
             .source_play_kit(143, None, Bus::Sfx, extras(5))
@@ -362,7 +362,11 @@ fn installed_global_ceiling_counts_streams_and_steals_only_a_quieter_unlatched_o
         "a quieter thirteenth voice cannot displace a louder one"
     );
     assert_eq!(audio.stats().played, played);
-    audio.source_pump(&BTreeMap::from([(a, [0.; 3]), (b, [0., 0., -1.])]));
+    audio.source_pump(|owner| match owner {
+        owner if owner == a => Some([0.; 3]),
+        owner if owner == b => Some([0., 0., -1.]),
+        _ => None,
+    });
     assert_eq!(
         audio.source_channels.channels[&object].position,
         Some([0.; 3]),

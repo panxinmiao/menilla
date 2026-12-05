@@ -357,18 +357,22 @@ impl ViewerAudio {
     pub(crate) fn source_stop_voice(&mut self, voice: VoiceId, fade: Duration) {
         self.source_stop_channel(voice, fade);
     }
-    pub(crate) fn source_pump(&mut self, positions: &BTreeMap<SourceSoundOwner, [f32; 3]>) {
+    pub(crate) fn source_pump(
+        &mut self,
+        position_for: impl Fn(SourceSoundOwner) -> Option<[f32; 3]>,
+    ) {
         self.reap();
-        self.source_stop_where(|c| c.source.is_some_and(|s| !positions.contains_key(&s)));
         let mut gone = Vec::new();
         let mut changes = Vec::new();
         for (&id, c) in &mut self.source_channels.channels {
-            if c.looping {
-                if let Some(p) = c.source.and_then(|s| positions.get(&s)).copied() {
-                    if c.position != Some(p) {
-                        c.position = Some(p);
-                        self.engine.set_position_immediate(id, p);
-                    }
+            if let Some(source) = c.source {
+                let Some(position) = position_for(source) else {
+                    gone.push(id);
+                    continue;
+                };
+                if c.looping && c.position != Some(position) {
+                    c.position = Some(position);
+                    self.engine.set_position_immediate(id, position);
                 }
             }
             if c.position.is_some_and(|p| {

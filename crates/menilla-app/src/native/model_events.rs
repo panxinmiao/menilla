@@ -143,12 +143,6 @@ impl ModelEvents {
                     .map(|frame| (entity, frame))
             })
             .collect();
-        let roots: BTreeMap<_, _> = frames
-            .values()
-            .map(|sample| &sample.model)
-            .chain(mounts.values().map(|f| &f.model))
-            .filter_map(|f| f.root.map(|root| (root, f)))
-            .collect();
         let key = |entity: NodeHandle| format!("unit:{scene:?}:{entity:?}");
         let mut model_live: Vec<_> = actors
             .iter()
@@ -160,7 +154,16 @@ impl ModelEvents {
         let mut footprints = vec![];
         // Keep the old placed-model namespace/book. Only source-driven actor
         // roots use the independent source scanner, never a second mixer event.
+        let mut roots = None;
         for marker in world.take_model_events() {
+            let roots = roots.get_or_insert_with(|| {
+                frames
+                    .values()
+                    .map(|sample| &sample.model)
+                    .chain(mounts.values().map(|mount| &mount.model))
+                    .filter_map(|model| model.root.map(|root| (root, model)))
+                    .collect::<BTreeMap<_, _>>()
+            });
             let actor = roots.get(&marker.root).copied();
             if actor.is_some_and(|f| f.source_driven) {
                 continue;
@@ -315,17 +318,31 @@ impl ModelEvents {
             let Some(tables) = self.tables.as_ref().filter(|_| unit) else {
                 continue;
             };
+            let mut death_thuds = captured
+                .audio
+                .shakes
+                .iter()
+                .filter(|event| event.ident == *b"$DTH")
+                .peekable();
+            if captured.audio.footplants.is_empty()
+                && captured.audio.footsteps.is_empty()
+                && death_thuds.peek().is_none()
+            {
+                continue;
+            }
             // The unit's real pre-visuals room/underfoot cache survives its fired
             // event. Unknown is silence for terrain, never the camera/ADT retry.
-            let environment = captured.environment.unwrap_or(AudioEnvironmentFrame {
-                feet_absolute_render: (frame.origin
-                    + menilla_assets::wow_to_myth(world.origin_wow()))
-                .to_array(),
-                unit_surface: UnitSurface::Unknown,
-                unit_water_depth: None,
-                listener_interior: None,
-                area_interior: None,
-            });
+            let environment = captured
+                .environment
+                .unwrap_or_else(|| AudioEnvironmentFrame {
+                    feet_absolute_render: (frame.origin
+                        + menilla_assets::wow_to_myth(world.origin_wow()))
+                    .to_array(),
+                    unit_surface: UnitSurface::Unknown,
+                    unit_water_depth: None,
+                    listener_interior: None,
+                    area_interior: None,
+                });
             let terrain = tables.terrain(
                 environment,
                 world.client_ground_effect_at(environment.feet_absolute_render.into()),
@@ -356,53 +373,46 @@ impl ModelEvents {
                     }));
                 }
             }
-            let current = frame
-                .display
-                .and_then(|id| {
-                    Some(Display::read(
-                        id,
-                        &session.catalogs.creatures,
-                        tables.voices.as_ref()?,
-                    ))
-                })
-                .unwrap_or_default();
-            let native = facts
-                .native_display
-                .or(frame.display)
-                .and_then(|id| {
-                    Some(Display::read(
-                        id,
-                        &session.catalogs.creatures,
-                        tables.voices.as_ref()?,
-                    ))
-                })
-                .unwrap_or_default();
-            for event in &captured.audio.footsteps {
-                self.markers += 1;
-                cues.extend(tables.footsteps(
-                    FootfallFrame {
-                        kind: if frame.kind == EntityKind::Player {
-                            FootfallKind::Player
-                        } else {
-                            FootfallKind::Creature
+            if !captured.audio.footsteps.is_empty() {
+                let read_display = |id: Option<u32>| {
+                    id.zip(tables.voices.as_ref())
+                        .map(|(id, voices)| Display::read(id, &session.catalogs.creatures, voices))
+                        .unwrap_or_default()
+                };
+                let native_display = facts.native_display.or(frame.display);
+                let current = read_display(frame.display);
+                let native = if native_display == frame.display {
+                    current
+                } else {
+                    read_display(native_display)
+                };
+                for event in &captured.audio.footsteps {
+                    self.markers += 1;
+                    cues.extend(tables.footsteps(
+                        FootfallFrame {
+                            kind: if frame.kind == EntityKind::Player {
+                                FootfallKind::Player
+                            } else {
+                                FootfallKind::Creature
+                            },
+                            display_id: frame.display.unwrap_or(0),
+                            native_display_id: native_display.unwrap_or(0),
+                            scale: facts.scale,
+                            origin: frame.origin.to_array(),
+                            point: point(event).to_array(),
+                            foley_material: facts.foley_material,
+                            environment,
+                            hover: frame.movement_flags & 0x4000_0000 != 0,
+                            stealth: facts.stealth,
+                            ghost: facts.ghost,
                         },
-                        display_id: frame.display.unwrap_or(0),
-                        native_display_id: facts.native_display.or(frame.display).unwrap_or(0),
-                        scale: facts.scale,
-                        origin: frame.origin.to_array(),
-                        point: point(event).to_array(),
-                        foley_material: facts.foley_material,
-                        environment,
-                        hover: frame.movement_flags & 0x4000_0000 != 0,
-                        stealth: facts.stealth,
-                        ghost: facts.ghost,
-                    },
-                    current,
-                    native,
-                    terrain,
-                ));
+                        current,
+                        native,
+                        terrain,
+                    ));
+                }
             }
-            for _event in captured.audio.shakes.iter().filter(|e| e.ident == *b"$DTH") {
+            for _event in death_thuds {
                 self.markers += 1;
                 if let Some(cue) = tables.death_thud(
                     frame
