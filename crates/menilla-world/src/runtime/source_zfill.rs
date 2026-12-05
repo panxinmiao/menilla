@@ -161,6 +161,7 @@ pub struct DepthPrimes {
     alpha_episodes: HashMap<MaterialHandle, AlphaEpisode>,
     cursor: AssetChangeCursor,
     edits: Vec<MaterialHandle>,
+    active_pairs: Vec<(NodeHandle, MaterialHandle)>,
     pending: HashMap<NodeHandle, MaterialHandle>,
     #[cfg(test)]
     sampled_materials: usize,
@@ -193,6 +194,23 @@ impl DepthPrimes {
         assets: &AssetServer,
         nodes: impl IntoIterator<Item = NodeHandle>,
     ) {
+        self.sync_visible_nodes(
+            scene,
+            assets,
+            nodes
+                .into_iter()
+                .filter(|&handle| scene.node(handle).is_some_and(|node| node.visible)),
+        );
+    }
+
+    /// The caller has checked node visibility. Mesh visibility, material and
+    /// placement alpha are sampled here.
+    pub(super) fn sync_visible_nodes(
+        &mut self,
+        scene: &Scene,
+        assets: &AssetServer,
+        nodes: impl IntoIterator<Item = NodeHandle>,
+    ) {
         if self
             .assets
             .as_ref()
@@ -217,16 +235,14 @@ impl DepthPrimes {
             }
         };
         self.prune_materials(assets);
-        self.pending.clear();
         #[cfg(test)]
         {
             self.sampled_materials = 0;
         }
         let mut frames = SmallVec::new();
+        let mut count = 0;
+        let mut changed = false;
         for node in nodes {
-            if !scene.node(node).is_some_and(|node| node.visible) {
-                continue;
-            }
             let Some(mesh) = scene.mesh(node).filter(|mesh| mesh.visible) else {
                 continue;
             };
@@ -272,9 +288,24 @@ impl DepthPrimes {
                     prime
                 }
             };
-            self.pending.insert(node, prime);
+            let pair = (node, prime);
+            if self.active_pairs.get(count) != Some(&pair) {
+                self.active_pairs.truncate(count);
+                self.active_pairs.push(pair);
+                changed = true;
+            }
+            count += 1;
         }
 
+        // The retained sequence avoids hashing active nodes on stable frames.
+        // Compare keyed declarations after changes so reordering or duplicate
+        // candidates can still reuse the publication.
+        if !changed && count == self.active_pairs.len() {
+            return;
+        }
+        self.active_pairs.truncate(count);
+        self.pending.clear();
+        self.pending.extend(self.active_pairs.iter().copied());
         if self.pending != self.companions.by_source {
             // A retained packet keeps its declarations. Most alpha writes stay
             // inside the same translucent episode and leave this table intact.

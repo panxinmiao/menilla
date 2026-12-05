@@ -412,10 +412,8 @@ impl SourceOrder {
                 .min(u64::MAX as u128)
                 as u64;
         }
-        // The catalog already excludes author-disabled fill. Walk those compact
-        // rows and leave current leaf, asset and alpha checks to DepthPrimes.
         record_phase(&mut probe, &mut self.phase_times[0]);
-        self.primes.sync_nodes(
+        self.primes.sync_visible_nodes(
             scene,
             assets,
             self.visible_depth_rows
@@ -429,8 +427,8 @@ impl SourceOrder {
         record_phase(&mut probe, &mut self.phase_times[2]);
     }
 
-    /// Track the world-visible leaves for every camera. The depth-prime subset
-    /// still checks the current mesh and material in sync_nodes.
+    /// Track the world-visible leaves for every camera. Depth-prime preparation
+    /// still checks the current mesh and material on those nodes.
     fn refresh_leaf_visibility(&mut self, scene: &Scene) {
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {
