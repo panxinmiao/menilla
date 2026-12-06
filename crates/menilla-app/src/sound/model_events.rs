@@ -4,6 +4,8 @@ use menilla_world::{
     effects::ModelEffectEvent,
     sound::{ModelSoundRuntime, Output, SourceSoundEvent},
 };
+#[cfg(all(feature = "native-client", not(target_arch = "wasm32")))]
+use menilla_world::sound::ModelSoundOwner;
 use myth::prelude::{NodeHandle, Vec3};
 
 struct Emitter {
@@ -47,6 +49,19 @@ impl ViewerAudio {
         self.models.runtime = runtime;
         result
     }
+    #[cfg(all(feature = "native-client", not(target_arch = "wasm32")))]
+    pub(crate) fn source_model_events_with_owners(
+        &mut self,
+        events: impl IntoIterator<Item = SourceSoundEvent<ModelSoundOwner>>,
+        is_live: impl Fn(&ModelSoundOwner) -> bool,
+        dt: f32,
+    ) -> Result<()> {
+        let mut runtime = std::mem::take(&mut self.models.runtime);
+        let result = runtime.sync_owners(events, is_live, dt, self.listener, self);
+        self.models.runtime = runtime;
+        result
+    }
+
     pub fn clear_model_sounds(&mut self) {
         let voices: Vec<_> = self
             .models

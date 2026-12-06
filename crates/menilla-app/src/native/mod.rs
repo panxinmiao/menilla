@@ -1938,8 +1938,11 @@ impl Client {
             }
             // The source ambient pool continues its orphan fades while the
             // map is covered. Exactly one pump uses the ordinary frame delta.
-            self.audio
-                .source_model_events(std::iter::empty(), &[], self.virtual_delta)?;
+            self.audio.source_model_events_with_owners(
+                std::iter::empty(),
+                |_| false,
+                self.virtual_delta,
+            )?;
         }
         if self.present_held() {
             if let Some(dispatch) = dispatch.as_deref_mut() {

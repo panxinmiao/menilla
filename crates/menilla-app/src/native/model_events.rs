@@ -11,12 +11,12 @@ use menilla_world::{
     },
     sound::{
         body_events::{BodyCue, BodyEventTables},
-        SourceSoundEvent,
+        ModelSoundOwner, SourceSoundEvent,
     },
     WorldView,
 };
 use myth::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod water_splash;
 
@@ -38,7 +38,7 @@ pub(super) struct ModelEvents {
     water: water_splash::WaterSplashes,
     pending: Vec<Captured>,
     landings: Vec<super::hard_landing::Landing>,
-    scene_models: BTreeMap<NodeHandle, String>,
+    scene_models: BTreeSet<NodeHandle>,
     capture_mode: bool,
     markers: u64,
     cues: u64,
@@ -59,7 +59,7 @@ impl ModelEvents {
             water: Default::default(),
             pending: vec![],
             landings: vec![],
-            scene_models: BTreeMap::new(),
+            scene_models: BTreeSet::new(),
             capture_mode,
             markers: 0,
             cues: 0,
@@ -143,12 +143,7 @@ impl ModelEvents {
                     .map(|frame| (entity, frame))
             })
             .collect();
-        let key = |entity: NodeHandle| format!("unit:{scene:?}:{entity:?}");
-        let mut model_live: Vec<_> = actors
-            .iter()
-            .map(|a| key(a.entity))
-            .chain(mounts.values().map(|f| key(f.model.entity)))
-            .collect();
+        let key = |entity| ModelSoundOwner::Actor { scene, entity };
         let mut model_sounds = vec![];
         let mut shakes = vec![];
         let mut footprints = vec![];
@@ -189,21 +184,16 @@ impl ModelEvents {
                     }
                 }
             }
-            let owner = self
-                .scene_models
-                .entry(marker.root)
-                .or_insert_with(|| format!("viewer:{:?}", marker.root))
-                .clone();
+            self.scene_models.insert(marker.root);
             model_sounds.push(SourceSoundEvent {
-                owner,
+                owner: ModelSoundOwner::SceneNode(marker.root),
                 ident: marker.event.ident,
                 kit: marker.event.data,
                 position: marker.world_position.to_array(),
             });
         }
         self.scene_models
-            .retain(|root, _| world.model_sound_owner_alive(*root));
-        model_live.extend(self.scene_models.values().cloned());
+            .retain(|root| world.model_sound_owner_alive(*root));
         let mut cues: Vec<BodyCue> = vec![];
         for captured in std::mem::take(&mut self.pending) {
             let Some(rider) = frames.get(&captured.actor.entity).map(|sample| &sample.model) else {
@@ -473,6 +463,11 @@ impl ModelEvents {
             &mut self.failures,
         );
         world.present_client_footprints(engine, footprints, now as f32)?;
+        let model_live = actors
+            .into_iter()
+            .map(|actor| key(actor.entity))
+            .chain(mounts.into_values().map(|frame| key(frame.model.entity)))
+            .chain(self.scene_models.iter().copied().map(ModelSoundOwner::SceneNode));
         consequences.model_reader(
             model_sounds,
             model_live,

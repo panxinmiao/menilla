@@ -28,14 +28,23 @@ pub mod variation;
 
 use anyhow::Result;
 pub use emitter_pool::{AmbientEmitterPool, Output};
-use myth::prelude::Vec3;
+use myth::{assets::SceneHandle, prelude::{NodeHandle, Vec3}};
 use std::collections::{BTreeMap, HashMap};
 
-/// One marker crossing emitted by a live source model host. `owner` is a stable, namespaced
-/// identity including instance generation and body/item/placed-model lane where applicable.
+/// The application uses generational handles for live bodies and placed models.
+/// Client effects carry their own serial. Named owners support the string-based API.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ModelSoundOwner {
+    Actor { scene: SceneHandle, entity: NodeHandle },
+    SceneNode(NodeHandle),
+    ClientEffect(u64),
+    Named(String),
+}
+
+/// One marker crossing emitted by a live source model host.
 #[derive(Clone, Debug)]
-pub struct SourceSoundEvent {
-    pub owner: String,
+pub struct SourceSoundEvent<Owner = String> {
+    pub owner: Owner,
     pub ident: [u8; 4],
     pub kit: u32,
     pub position: [f32; 3],
@@ -46,7 +55,7 @@ pub struct SourceSoundEvent {
 #[derive(Default)]
 pub struct ModelSoundRuntime {
     pool: AmbientEmitterPool,
-    owners: HashMap<String, u64>,
+    owners: HashMap<ModelSoundOwner, u64>,
     next: u64,
     markers: u64,
     one_shots: u64,
@@ -70,8 +79,31 @@ impl ModelSoundRuntime {
         listener: Vec3,
         output: &mut impl Output,
     ) -> Result<()> {
+        self.sync_owners(
+            events.into_iter().map(|marker| SourceSoundEvent {
+                owner: ModelSoundOwner::Named(marker.owner),
+                ident: marker.ident,
+                kit: marker.kit,
+                position: marker.position,
+            }),
+            |owner| matches!(owner, ModelSoundOwner::Named(name) if live.contains(name)),
+            dt,
+            listener,
+            output,
+        )
+    }
+
+    /// Pump the same source lanes with the caller's complete typed owner set.
+    pub fn sync_owners(
+        &mut self,
+        events: impl IntoIterator<Item = SourceSoundEvent<ModelSoundOwner>>,
+        is_live: impl Fn(&ModelSoundOwner) -> bool,
+        dt: f32,
+        listener: Vec3,
+        output: &mut impl Output,
+    ) -> Result<()> {
         self.owners.retain(|owner, id| {
-            if live.contains(owner) {
+            if is_live(owner) {
                 true
             } else {
                 self.pool.release(*id);
@@ -158,5 +190,103 @@ impl ModelSoundRuntime {
         stats["markers_by_ident"] = serde_json::json!(self.by_ident);
         stats["markers_by_kit"] = serde_json::json!(self.by_kit);
         stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myth::assets::{AssetServer, SceneManager};
+
+    #[derive(Default)]
+    struct LoopOutput {
+        next: u64,
+        playing: HashMap<u64, u32>,
+    }
+
+    impl Output for LoopOutput {
+        fn one_shot(&mut self, _kit: u32, _position: Vec3) -> Result<()> {
+            Ok(())
+        }
+        fn cull(&mut self, _listener: Vec3) {}
+        fn available(&self) -> bool {
+            true
+        }
+        fn has_kit(&self, _kit: u32) -> bool {
+            true
+        }
+        fn kit_looping(&self, _kit: u32) -> bool {
+            true
+        }
+        fn create(&mut self, _position: Vec3) -> u64 {
+            self.next += 1;
+            self.next
+        }
+        fn reposition(&mut self, _emitter: u64, _position: Vec3) {}
+        fn playing(&self, emitter: u64, kit: u32) -> bool {
+            self.playing.get(&emitter) == Some(&kit)
+        }
+        fn gain(&mut self, _emitter: u64, _kit: u32, _gain: f32) {}
+        fn stop(&mut self, emitter: u64) {
+            self.playing.remove(&emitter);
+        }
+        fn start(&mut self, emitter: u64, kit: u32, _position: Vec3) {
+            self.playing.insert(emitter, kit);
+        }
+    }
+
+    #[test]
+    fn typed_model_owners_keep_namespaces_and_fade_on_no_event_frames() {
+        let mut scenes = SceneManager::new(AssetServer::new());
+        let scene = scenes.create_scene();
+        let other_scene = scenes.create_scene();
+        let graph = scenes.get_scene_mut(scene).unwrap();
+        let node = graph.create_node();
+        graph.remove_node(node);
+        let replacement = graph.create_node();
+        assert_ne!(replacement, node);
+
+        let old = ModelSoundOwner::Actor { scene, entity: node };
+        let replacement = ModelSoundOwner::Actor { scene, entity: replacement };
+        let other = ModelSoundOwner::Actor { scene: other_scene, entity: node };
+        let scene_node = ModelSoundOwner::SceneNode(node);
+        let effect = ModelSoundOwner::ClientEffect(1);
+        let mut runtime = ModelSoundRuntime::default();
+        let mut out = LoopOutput::default();
+
+        runtime.sync_owners(
+            [old, other.clone(), scene_node.clone(), effect.clone()]
+                .into_iter()
+                .zip(11..)
+                .map(|(owner, kit)| SourceSoundEvent {
+                    owner,
+                    ident: *b"$DSL",
+                    kit,
+                    position: [0.; 3],
+                }),
+            |_| false,
+            0.,
+            Vec3::ZERO,
+            &mut out,
+        ).unwrap();
+        assert_eq!(runtime.stats()["registered_owners"], 4);
+        assert_eq!(out.playing.len(), 4);
+
+        let live = [replacement, other, scene_node, effect];
+        runtime.sync_owners(
+            [],
+            |owner| live.contains(owner),
+            1.,
+            Vec3::ZERO,
+            &mut out,
+        ).unwrap();
+        assert_eq!(runtime.stats()["tracked_model_owners"], 3);
+        assert_eq!(runtime.stats()["fading"], 1);
+        assert!(out.playing.values().any(|&kit| kit == 11));
+
+        runtime.release_all();
+        runtime.sync_owners([], |_| false, 3., Vec3::ZERO, &mut out).unwrap();
+        assert_eq!(runtime.stats()["fading"], 0);
+        assert!(out.playing.is_empty());
     }
 }

@@ -12,10 +12,11 @@ use menilla_world::effects::client::Owner;
 use menilla_world::{
     effects::client::{Consequence as C, KitSoundProducer, RenderOwner},
     runtime::source_camera_shake::CameraShakes,
+    sound::{ModelSoundOwner, SourceSoundEvent},
     WorldView,
 };
 use myth::prelude::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 #[derive(Default)]
 pub(super) struct SpellConsequences {
     sound: SpellSoundState,
@@ -24,8 +25,8 @@ pub(super) struct SpellConsequences {
     area_owners: BTreeSet<RenderOwner>,
     unbound: Vec<String>,
     failures: Vec<String>,
-    model_events: Vec<menilla_world::sound::SourceSoundEvent>,
-    model_live: Vec<String>,
+    model_events: Vec<SourceSoundEvent<ModelSoundOwner>>,
+    model_live: HashSet<ModelSoundOwner>,
     model_shakes: Vec<menilla_world::runtime::source_model_shakes::ModelShakeEvent>,
 }
 impl SpellConsequences {
@@ -71,8 +72,8 @@ impl SpellConsequences {
     /// inputs before its single sync. Model and spell shakes share one evaluator.
     pub(super) fn model_reader(
         &mut self,
-        events: Vec<menilla_world::sound::SourceSoundEvent>,
-        live: Vec<String>,
+        events: Vec<SourceSoundEvent<ModelSoundOwner>>,
+        live: impl IntoIterator<Item = ModelSoundOwner>,
         shakes: Vec<menilla_world::runtime::source_model_shakes::ModelShakeEvent>,
     ) {
         self.model_events.extend(events);
@@ -151,7 +152,6 @@ impl SpellConsequences {
         let mut missed_arrivals = Vec::new();
         let mut animations = Vec::new();
         let mut model_events = std::mem::take(&mut self.model_events);
-        let mut model_live = std::mem::take(&mut self.model_live);
         let model_shakes = std::mem::take(&mut self.model_shakes);
         if let Some(table) = session.catalogs.spell_shakes.as_ref() {
             self.shakes.consume_model_events(
@@ -207,17 +207,15 @@ impl SpellConsequences {
                     ident,
                     kit,
                     position,
-                } => model_events.push(menilla_world::sound::SourceSoundEvent {
-                    owner: format!("client-effect:{serial}"),
+                } => model_events.push(SourceSoundEvent {
+                    owner: ModelSoundOwner::ClientEffect(*serial),
                     ident: *ident,
                     kit: *kit,
                     position: position.to_array(),
                 }),
-                C::ModelOwners(owners) => model_live.extend(
-                    owners
-                        .iter()
-                        .map(|serial| format!("client-effect:{serial}")),
-                ),
+                C::ModelOwners(owners) => self
+                    .model_live
+                    .extend(owners.iter().copied().map(ModelSoundOwner::ClientEffect)),
                 C::KitSound {
                     producer,
                     owner,
@@ -454,7 +452,13 @@ impl SpellConsequences {
                 self.failures.push(message);
             }
         }
-        if let Err(error) = audio.source_model_events(model_events, &model_live, dt) {
+        let model_result = audio.source_model_events_with_owners(
+            model_events,
+            |owner| self.model_live.contains(owner),
+            dt,
+        );
+        self.model_live.clear();
+        if let Err(error) = model_result {
             let message = format!("{error:#}");
             if !self.failures.contains(&message) {
                 self.failures.push(message);
