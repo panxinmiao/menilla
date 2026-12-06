@@ -406,17 +406,8 @@ pub(crate) fn char_enum_body(characters: &[benilla_protocol::Character]) -> Vec<
     b
 }
 
-/// The accounts' characters by world session.
-type Rosters = Arc<Mutex<Vec<Vec<benilla_protocol::Character>>>>;
-
 /// Packets, by opcode and body, the fake world sends behind `SMSG_LOGOUT_COMPLETE`.
 type Trail = Arc<Mutex<Vec<(u16, Vec<u8>)>>>;
-
-/// Whether refusals are held, and the signal that releases them.
-type RefusalGate = Arc<(Mutex<bool>, std::sync::Condvar)>;
-
-/// The `SMSG_ADDON_INFO` body a fake world sends, and whether it trails the authentication answer.
-type AddonReply = Arc<Mutex<Option<(Vec<u8>, bool)>>>;
 
 /// The fake world server's record: every opcode the client sent, and the sessions still open.
 pub(crate) struct World {
@@ -425,15 +416,10 @@ pub(crate) struct World {
     pub(crate) packets: Arc<Mutex<Vec<Vec<u8>>>>,
     /// Every session's packets in the order it sent them, by the order the sessions began.
     pub(crate) session_packets: Arc<Mutex<Vec<Vec<Vec<u8>>>>>,
-    /// The characters each session answers its `CMSG_CHAR_ENUM` with, by the order the sessions
-    /// began (the last repeats): none until set. A delete or a rename the server accepts changes
-    /// every session's.
-    rosters: Rosters,
-    /// The `SMSG_CHAR_DELETE` and `SMSG_CHAR_RENAME` results the server answers with: success
-    /// (`0x39`, 0) until set.
-    results: Arc<Mutex<(u8, u8)>>,
-    /// The `SMSG_CHAR_CREATE` result the server answers with: success (`0x2e`) until set.
-    creates: Arc<Mutex<u8>>,
+    /// The account roster shared by every world session.
+    roster: Arc<Mutex<Vec<benilla_protocol::Character>>>,
+    /// The `SMSG_CHAR_RENAME` result, success (0) until set.
+    rename_result: Arc<Mutex<u8>>,
     /// How long a `CMSG_CHAR_ENUM` waits before its answer.
     enum_delay: Arc<Mutex<Duration>>,
     /// The body a `CMSG_CHAR_ENUM` is answered with in place of the roster's, while set.
@@ -444,13 +430,8 @@ pub(crate) struct World {
     cut: Arc<AtomicBool>,
     /// Answer `CMSG_PLAYER_LOGIN` with `SMSG_CHARACTER_LOGIN_FAILED`.
     refuse: Arc<AtomicBool>,
-    /// Refusals wait while this holds, until [`World::release_refusals`].
-    refusal_gate: RefusalGate,
     /// Packets sent right behind `SMSG_LOGOUT_COMPLETE`, as the world session leaves them in flight.
     trail: Trail,
-    /// The `SMSG_ADDON_INFO` body every session is sent, and whether it follows the authentication
-    /// answer (vmangos builds it in the auth handler, so it leads: `WorldSocket.cpp:447`).
-    addon_info: AddonReply,
     open: Arc<AtomicUsize>,
     /// Every session's socket, for [`World::drop_links`].
     links: Arc<Mutex<Vec<TcpStream>>>,
@@ -459,40 +440,12 @@ pub(crate) struct World {
 impl World {
     /// The characters the account holds from now on.
     pub(crate) fn set_roster(&self, characters: &[benilla_protocol::Character]) {
-        *self.rosters.lock().unwrap() = vec![characters.to_vec()];
-    }
-
-    /// The characters each session sees, by the order the sessions begin.
-    pub(crate) fn set_rosters(&self, per_session: &[&[benilla_protocol::Character]]) {
-        *self.rosters.lock().unwrap() = per_session.iter().map(|c| c.to_vec()).collect();
-    }
-
-    /// Answer every `CMSG_CHAR_DELETE` with `result` from now on; anything but `0x39` deletes
-    /// nothing.
-    pub(crate) fn answer_deletes(&self, result: u8) {
-        self.results.lock().unwrap().0 = result;
-    }
-
-    /// Answer every `CMSG_CHAR_CREATE` with `result` from now on; anything but `0x2e` creates
-    /// nothing.
-    pub(crate) fn answer_creates(&self, result: u8) {
-        *self.creates.lock().unwrap() = result;
+        *self.roster.lock().unwrap() = characters.to_vec();
     }
 
     /// Answer every `CMSG_CHAR_RENAME` with `result` from now on; anything but 0 renames nothing.
     pub(crate) fn answer_renames(&self, result: u8) {
-        self.results.lock().unwrap().1 = result;
-    }
-
-    /// The bodies of every packet the client sent with opcode `op`, past the header.
-    pub(crate) fn bodies(&self, op: u16) -> Vec<Vec<u8>> {
-        self.packets
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|p| p[2..4] == op.to_le_bytes())
-            .map(|p| p[6..].to_vec())
-            .collect()
+        *self.rename_result.lock().unwrap() = result;
     }
 
     /// Ask every session from now on for Warden as vmangos does with it on: the session starts
@@ -527,58 +480,6 @@ impl World {
     /// vmangos's result 1).
     pub(crate) fn refuse_logins(&self) {
         self.refuse.store(true, Ordering::SeqCst);
-    }
-
-    /// Hold every refusal back until [`Self::release_refusals`].
-    pub(crate) fn hold_refusals(&self) {
-        *self.refusal_gate.0.lock().unwrap() = true;
-    }
-
-    /// Send the refusals [`Self::hold_refusals`] held, and every later one at once.
-    pub(crate) fn release_refusals(&self) {
-        *self.refusal_gate.0.lock().unwrap() = false;
-        self.refusal_gate.1.notify_all();
-    }
-
-    /// Send `SMSG_ADDON_INFO` with one record per status (`2` hides the addon) to every session
-    /// from now on: ahead of the authentication answer, or behind it with `after`.
-    pub(crate) fn set_addon_info(&self, statuses: &[u8], after: bool) {
-        // `{status, info 1, key 0, u32 revision 0, url 0}`, the shape of a retail reply.
-        let body = statuses
-            .iter()
-            .flat_map(|&s| [s, 1, 0, 0, 0, 0, 0, 0])
-            .collect();
-        *self.addon_info.lock().unwrap() = Some((body, after));
-    }
-
-    /// [`Self::set_addon_info`] with each record's revision and url: `(status, revision, url)`, a
-    /// record with neither carrying no info block and no url.
-    pub(crate) fn set_addon_records(
-        &self,
-        records: &[(u8, Option<u32>, Option<&str>)],
-        after: bool,
-    ) {
-        let mut body = Vec::new();
-        for &(status, revision, url) in records {
-            body.push(status);
-            match revision {
-                Some(r) => {
-                    body.extend([1, 0]); // infoProvided, no key
-                    body.extend(r.to_le_bytes());
-                }
-                None => body.push(0),
-            }
-            match url {
-                Some(u) => {
-                    body.push(1);
-                    // A C string, its NUL included (`0x4191b0`).
-                    body.extend(u.as_bytes());
-                    body.push(0);
-                }
-                None => body.push(0),
-            }
-        }
-        *self.addon_info.lock().unwrap() = Some((body, after));
     }
 
     /// Send these packets right behind every `SMSG_LOGOUT_COMPLETE`.
@@ -629,8 +530,7 @@ impl World {
 /// A world server whose account has no characters: it admits each session under the latest key
 /// realmd made, answers every `CMSG_CHAR_ENUM` with its roster (empty until [`World::set_roster`]),
 /// a `CMSG_CHAR_CREATE`, a `CMSG_CHAR_DELETE` and a `CMSG_CHAR_RENAME` with success applied to the
-/// roster (or [`World::answer_creates`]', [`World::answer_deletes`]' and
-/// [`World::answer_renames`]' results), a
+/// roster (with a configurable rename result), a
 /// `CMSG_LOGOUT_REQUEST` with `SMSG_LOGOUT_COMPLETE` and a `CMSG_PLAYER_LOGIN` with nothing (or a
 /// refusal, [`World::refuse_logins`]), and logs every opcode the client sends.
 pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
@@ -638,12 +538,10 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
     let log = Arc::clone(&sent);
     let packets = Arc::new(Mutex::new(Vec::new()));
     let packet_log = Arc::clone(&packets);
-    let rosters: Rosters = Arc::new(Mutex::new(vec![Vec::new()]));
-    let roster_bodies = Arc::clone(&rosters);
-    let results = Arc::new(Mutex::new((messages::CHAR_DELETE_SUCCESS, 0u8)));
-    let answers = Arc::clone(&results);
-    let creates = Arc::new(Mutex::new(messages::CHAR_CREATE_SUCCESS));
-    let create_answer = Arc::clone(&creates);
+    let roster = Arc::new(Mutex::new(Vec::new()));
+    let world_roster = Arc::clone(&roster);
+    let rename_result = Arc::new(Mutex::new(0u8));
+    let rename_answer = Arc::clone(&rename_result);
     let session_packets = Arc::new(Mutex::new(Vec::<Vec<Vec<u8>>>::new()));
     let session_log = Arc::clone(&session_packets);
     let enum_delay = Arc::new(Mutex::new(Duration::ZERO));
@@ -656,12 +554,8 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
     let cut_flag = Arc::clone(&cut);
     let refuse = Arc::new(AtomicBool::new(false));
     let refuse_flag = Arc::clone(&refuse);
-    let refusal_gate: RefusalGate = Arc::default();
-    let refuse_wait = Arc::clone(&refusal_gate);
     let trail: Trail = Arc::default();
     let trailing = Arc::clone(&trail);
-    let addon_info: AddonReply = Arc::default();
-    let addon_reply = Arc::clone(&addon_info);
     let open = Arc::new(AtomicUsize::new(0));
     let sessions = Arc::clone(&open);
     let links = Arc::new(Mutex::new(Vec::<TcpStream>::new()));
@@ -703,19 +597,12 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
                 all.len() - 1
             };
             let mut crypto = HeaderCrypto::from_session_key(key);
-            let reply = addon_reply.lock().unwrap().clone();
-            if let Some((body, false)) = &reply {
-                send(&mut s, Some(&mut crypto), opcode::SMSG_ADDON_INFO, body);
-            }
             send(
                 &mut s,
                 Some(&mut crypto),
                 opcode::SMSG_AUTH_RESPONSE,
                 &[messages::AUTH_OK],
             );
-            if let Some((body, true)) = &reply {
-                send(&mut s, Some(&mut crypto), opcode::SMSG_ADDON_INFO, body);
-            }
             // An opaque body: the client hands it to its Warden module and reads none of it
             // (`0x6ca5c0`).
             if warden_flag.load(Ordering::SeqCst) {
@@ -728,15 +615,13 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
             }
             let log = Arc::clone(&log);
             let packet_log = Arc::clone(&packet_log);
-            let roster_bodies = Arc::clone(&roster_bodies);
-            let answers = Arc::clone(&answers);
-            let create_answer = Arc::clone(&create_answer);
+            let roster = Arc::clone(&world_roster);
+            let rename_answer = Arc::clone(&rename_answer);
             let session_log = Arc::clone(&session_log);
             let enum_wait = Arc::clone(&enum_wait);
             let enum_answer = Arc::clone(&enum_answer);
             let cut_flag = Arc::clone(&cut_flag);
             let refuse_flag = Arc::clone(&refuse_flag);
-            let refuse_wait = Arc::clone(&refuse_wait);
             let trailing = Arc::clone(&trailing);
             thread::spawn(move || {
                 while let Some(packet) = recv_packet(&mut s, Some(&mut crypto)) {
@@ -746,10 +631,7 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
                     packet_log.lock().unwrap().push(packet.clone());
                     match op {
                         opcode::CMSG_CHAR_ENUM => {
-                            let body = {
-                                let all = roster_bodies.lock().unwrap();
-                                char_enum_body(&all[index.min(all.len() - 1)])
-                            };
+                            let body = char_enum_body(&roster.lock().unwrap());
                             let body = enum_answer.lock().unwrap().clone().unwrap_or(body);
                             let wait = *enum_wait.lock().unwrap();
                             thread::sleep(wait);
@@ -760,43 +642,36 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
                         }
                         // A success appends the character at level 1 with the next guid.
                         opcode::CMSG_CHAR_CREATE => {
-                            let result = *create_answer.lock().unwrap();
-                            if result == messages::CHAR_CREATE_SUCCESS {
+                            {
                                 let body = &packet[6..];
                                 let end = body.iter().position(|&b| b == 0).unwrap_or(0);
                                 let name = String::from_utf8_lossy(&body[..end]).into_owned();
                                 let b = &body[end + 1..];
-                                for roster in roster_bodies.lock().unwrap().iter_mut() {
-                                    let guid = roster.iter().map(|c| c.guid).max().unwrap_or(0) + 1;
-                                    let mut c = test_character(guid, &name);
-                                    (c.race, c.class, c.gender, c.skin, c.face) =
-                                        (b[0], b[1], b[2], b[3], b[4]);
-                                    (c.hair_style, c.hair_color, c.facial_hair) =
-                                        (b[5], b[6], b[7]);
-                                    (c.level, c.zone) = (1, 0);
-                                    roster.push(c);
-                                }
+                                let mut roster = roster.lock().unwrap();
+                                let guid = roster.iter().map(|c| c.guid).max().unwrap_or(0) + 1;
+                                let mut c = test_character(guid, &name);
+                                (c.race, c.class, c.gender, c.skin, c.face) =
+                                    (b[0], b[1], b[2], b[3], b[4]);
+                                (c.hair_style, c.hair_color, c.facial_hair) =
+                                    (b[5], b[6], b[7]);
+                                (c.level, c.zone) = (1, 0);
+                                roster.push(c);
                             }
                             send(
                                 &mut s,
                                 Some(&mut crypto),
                                 opcode::SMSG_CHAR_CREATE,
-                                &[result],
+                                &[messages::CHAR_CREATE_SUCCESS],
                             );
                         }
                         opcode::CMSG_CHAR_DELETE => {
                             let guid = u64::from_le_bytes(packet[6..14].try_into().unwrap());
-                            let result = answers.lock().unwrap().0;
-                            if result == messages::CHAR_DELETE_SUCCESS {
-                                for roster in roster_bodies.lock().unwrap().iter_mut() {
-                                    roster.retain(|c| c.guid != guid);
-                                }
-                            }
+                            roster.lock().unwrap().retain(|c| c.guid != guid);
                             send(
                                 &mut s,
                                 Some(&mut crypto),
                                 opcode::SMSG_CHAR_DELETE,
-                                &[result],
+                                &[messages::CHAR_DELETE_SUCCESS],
                             );
                         }
                         // vmangos renames a flagged character, clears the flag and answers the
@@ -804,15 +679,14 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
                         opcode::CMSG_CHAR_RENAME => {
                             let guid = u64::from_le_bytes(packet[6..14].try_into().unwrap());
                             let name = &packet[14..packet.len() - 1];
-                            let result = answers.lock().unwrap().1;
+                            let result = *rename_answer.lock().unwrap();
                             let mut body = vec![result];
                             if result == 0 {
                                 let name = String::from_utf8_lossy(name).into_owned();
-                                for roster in roster_bodies.lock().unwrap().iter_mut() {
-                                    for c in roster.iter_mut().filter(|c| c.guid == guid) {
-                                        c.name.clone_from(&name);
-                                        c.flags &= !benilla_protocol::CHARACTER_FLAG_RENAME;
-                                    }
+                                let mut roster = roster.lock().unwrap();
+                                for c in roster.iter_mut().filter(|c| c.guid == guid) {
+                                    c.name.clone_from(&name);
+                                    c.flags &= !benilla_protocol::CHARACTER_FLAG_RENAME;
                                 }
                                 body.extend_from_slice(&guid.to_le_bytes());
                                 body.extend_from_slice(name.as_bytes());
@@ -821,10 +695,6 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
                             send(&mut s, Some(&mut crypto), opcode::SMSG_CHAR_RENAME, &body);
                         }
                         opcode::CMSG_PLAYER_LOGIN if refuse_flag.load(Ordering::SeqCst) => {
-                            let (held, released) = &*refuse_wait;
-                            let _ = released
-                                .wait_timeout_while(held.lock().unwrap(), WAIT, |h| *h)
-                                .unwrap();
                             send(
                                 &mut s,
                                 Some(&mut crypto),
@@ -865,17 +735,14 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
         sent,
         packets,
         session_packets,
-        rosters,
-        results,
-        creates,
+        roster,
+        rename_result,
         enum_delay,
         enum_body,
         warden,
         cut,
         refuse,
-        refusal_gate,
         trail,
-        addon_info,
         open,
         links,
     }
