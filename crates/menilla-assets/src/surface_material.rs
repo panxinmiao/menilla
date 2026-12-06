@@ -5,7 +5,10 @@ use crate::source_light_gpu::{PlacementAlphaSlot, SourceLightBindings};
 use glam::Vec4;
 use myth::resources::texture::TextureSource;
 use myth::resources::{
-    material::{MaterialPublicationGate, MaterialSettings, SharedStorageMaterialSources},
+    material::{
+        CanonicalMaterialBindingStamp, MaterialPublicationGate, MaterialSettings,
+        SharedStorageMaterialSources,
+    },
     myth_material,
     uniforms::Mat3Uniform,
     BufferRef, MaterialTrait, RenderableMaterialTrait, ResourceBuilder, ShaderDefines,
@@ -185,6 +188,12 @@ impl RenderableMaterialTrait for WowSurfaceMaterial {
     }
     fn with_uniform_bytes(&self, f: &mut dyn FnMut(&[u8])) {
         self.base.with_uniform_bytes(f);
+    }
+    fn canonical_binding_stamp(&self) -> Option<CanonicalMaterialBindingStamp> {
+        if self.lights.is_some() {
+            return None;
+        }
+        self.base.canonical_binding_stamp()
     }
     fn shared_storage_sources(&self) -> Option<SharedStorageMaterialSources<'_>> {
         let lights = self.lights.as_ref()?;
