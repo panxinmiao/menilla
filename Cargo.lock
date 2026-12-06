@@ -2641,6 +2641,7 @@ dependencies = [
  "glam 0.32.1",
  "lasso",
  "log",
+ "rustversion",
  "slotmap",
  "thiserror 2.0.18",
 ]
