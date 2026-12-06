@@ -516,12 +516,6 @@ pub(crate) fn at_war_with(
     )
 }
 
-/// A unit's `FactionTemplate` faction-group mask (`row + 0xc`), the one number `CanCooperate`
-/// compares: 3 on every Alliance race row, 5 on every Horde one. `/reaction` prints it.
-pub(crate) fn faction_group_mask(factions: Option<&FactionCatalog>, unit: &RelUnit) -> Option<u32> {
-    Some(factions?.template(unit.template?)?.group_mask)
-}
-
 /// Why the duel rung of `UnitReaction` (`0x60626b`-`0x6062ad`) did or did not fire between two
 /// controlling players, with the values it judged; `/reaction` prints it from this same walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

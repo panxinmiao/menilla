@@ -1,5 +1,5 @@
 //! Read-only native spell visual facts from the unique session/DBC owners.
-use super::NativeSession;
+use super::{NativeSession, names::type_flags::DO_NOT_PLAY_WOUND_ANIM};
 pub(crate) use super::combat_presentation::{KitStage, PresentationDebt};
 use anyhow::{Context, Result};
 use menilla_assets::spell_visual::SpellVisualDefinition;
@@ -113,7 +113,7 @@ impl NativeSession {
                     .borrow()
                     .names
                     .creature_record(entry)
-                    .map(|r| r.type_flags & 8 != 0)
+                    .map(|r| r.type_flags & DO_NOT_PLAY_WOUND_ANIM != 0)
             })
             .unwrap_or(false)
     }

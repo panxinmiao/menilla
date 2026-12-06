@@ -24,7 +24,6 @@ pub(crate) enum QuestView {
 pub(crate) struct QuestGiver {
     /// Source LatchRefreshes, distinct from packet-driven marker reask.
     latch_refreshes: u32,
-    pub(crate) completed_fanfare: bool,
     /// The panel's source: an NPC, a GameObject, a quest-starter item or a sharing player.
     pub(crate) npc: Option<u64>,
     pub(crate) view: Option<QuestView>,
@@ -226,6 +225,7 @@ impl QuestGiver {
         self.latch_refreshes = self.latch_refreshes.wrapping_add(1);
     }
     /// Open (or replace) the window with a fresh wire view for `npc`, its texts unexpanded.
+    #[cfg(test)]
     pub(crate) fn open(&mut self, npc: u64, view: QuestView) {
         self.open_expanded(npc, view, &|t| t.to_string());
     }
@@ -254,14 +254,8 @@ impl QuestGiver {
     }
 
     /// Whether the cell `[0xbe0810]` holds a source.
-    #[allow(dead_code)]
     pub(crate) fn is_open(&self) -> bool {
         self.npc.is_some()
-    }
-
-    /// The one-shot turn-in fanfare, which the reference plays from the packet, not from Lua.
-    pub(crate) fn take_completed_fanfare(&mut self) -> bool {
-        std::mem::take(&mut self.completed_fanfare)
     }
 
     /// Zero the cell first; panels and pools stay after closing (0x501201).
@@ -276,7 +270,6 @@ impl QuestGiver {
         self.view = None;
         self.pools = QuestPools::default();
         self.cells.world_enter();
-        self.completed_fanfare = false;
     }
     /// 0x500af0 resets at worldport/reload; the last confirm remains.
     pub(crate) fn world_enter(&mut self) {

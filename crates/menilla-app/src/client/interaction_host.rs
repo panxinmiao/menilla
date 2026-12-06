@@ -15,19 +15,8 @@ use super::{
 };
 use benilla_ui::script::{ScriptValue, UiScript};
 use menilla_session::ClientCommand;
-#[derive(Clone, Debug, PartialEq)]
-pub enum InteractionBoundary {
-    NpcService { guid: u64, arm: &'static str },
-    Approach { guid: u64, type_id: i32, stop: f32 },
-    TalkGesture { guid: u64 },
-}
+
 impl ClientHost {
-    fn interaction_owed(&self, debt: InteractionBoundary) {
-        self.shared
-            .borrow_mut()
-            .actions
-            .push(HostAction::Interaction(debt));
-    }
     fn interaction_error(&self, script: &mut UiScript, error: LockError) {
         if error.args.is_empty() {
             host::display_key(script, &self.shared, error.key);
@@ -310,11 +299,12 @@ impl ClientHost {
             ServiceAction::AskBinder => self.binder_ask(Some(script), object.guid),
             ServiceAction::AskSpiritHealer => self.death_ask_healer_here(script, object.guid),
             ServiceAction::AcquireSpiritGuide => self.death_click_guide_here(script, object.guid),
-            ServiceAction::Silent(_) => {}
+            ServiceAction::Silent(why) => {
+                log::debug!("right-click interact: {:#x} ({arm:?}) — silent: {why}", object.guid);
+            }
         }
         if let Some(guid) = me {
-            self.interaction_owed(InteractionBoundary::TalkGesture { guid });
+            self.npc_talk_gesture(guid);
         }
-        let _ = arm;
     }
 }

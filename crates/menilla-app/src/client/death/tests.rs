@@ -111,6 +111,27 @@ fn area_wave_setter_preserves_equal_deadline_and_signed_time_refusals() {
 
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA; original FrameXML and memory transport"]
+fn installed_health_revival_unlocks_items_and_signals_once() {
+    let (mut s, h, mut time) = setup();
+    change(&mut s, &h, &mut time, &[(22, 0)]);
+    trace(&mut s);
+    let script = &mut s.world_ui.as_mut().unwrap().script;
+    script.lock_item(ME);
+    assert!(script.item_locked(ME));
+    change(&mut s, &h, &mut time, &[(22, 40)]);
+    change(&mut s, &h, &mut time, &[(22, 50)]);
+    assert!(!s.world_ui.as_ref().unwrap().script.item_locked(ME));
+    assert_eq!(
+        lua::<u32>(
+            &mut s,
+            "local n=0 for _,v in P13.events do if v[1]=='PLAYER_ALIVE' then n=n+1 end end return n"
+        ),
+        1
+    );
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA; original FrameXML and memory transport"]
 fn installed_death_dialogs_use_canonical_packets_timers_names_and_exact_reclaim_response_bodies() {
     let (mut s, h, mut time) = setup();
     s.death_world_load(0); // setup's existing descriptor fixture has no map-load packet.

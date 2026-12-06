@@ -496,11 +496,6 @@ impl NativeSession {
                 ) {
                     script.hosted(&mut ui.host, |s| combat::fire(s, feedback));
                 }
-                ui.host
-                    .shared
-                    .borrow_mut()
-                    .actions
-                    .push(HostAction::CombatLog(event));
             }
         });
     }
@@ -754,6 +749,7 @@ impl ClientHost {
         use combat_watch::VitalNotice as N;
         match n {
             N::Usable => self.refresh_action_usable(script, true),
+            N::Tutorial(id) => super::host::trigger_tutorial(script, &self.shared, id),
             N::Global(event) => {
                 script.fire_event(event, vec![]);
                 script.signal_point(self);
@@ -870,13 +866,18 @@ impl ClientHost {
                 script.fire_event("UPDATE_BONUS_ACTIONBAR", vec![]);
                 script.signal_point(self);
             }
+            N::HealthColour { guid } => super::nameplate_facts::refresh_nameplate_colour_here(
+                script, &self.shared, &self.catalogs, guid,
+            ),
             N::HealthFlash { guid } => script.flash_nameplate(guid),
-            // Visual/loot/death windows stay explicit rather than changing HP.
-            other => self
-                .shared
-                .borrow_mut()
-                .actions
-                .push(HostAction::Vital(other)),
+            N::Revived => {
+                script.unlock_all_items();
+                self.inventory_sync_locks(script);
+                script.fire_event("PLAYER_ALIVE", vec![]);
+                script.signal_point(self);
+            }
+            N::InputTick { guid } => self.stop_mover_auto_move_here(Some(script), guid, true),
+            N::AutoMoveStop { guid } => self.stop_mover_auto_move_here(Some(script), guid, false),
         }
     }
     pub(super) fn deliver_aura(&mut self, script: &mut UiScript, n: auras::AuraNotice) {
@@ -908,11 +909,7 @@ impl ClientHost {
                     script.hosted(self, |s| snapshot.publish(s, auras::Publish::Watch));
                 }
             }
-            auras::AuraNotice::Watch(watch) => self
-                .shared
-                .borrow_mut()
-                .actions
-                .push(HostAction::AuraWatch(watch)),
+            auras::AuraNotice::Watch(_) => {} // consumed by the session's combat chat lane
         }
     }
 }

@@ -353,29 +353,6 @@ impl SpellFxBindings {
                 });
                 true
             }
-            PresentationDebt::ReleaseFx {
-                unit,
-                allocation,
-                at,
-            } => {
-                let owners: Vec<_> = self
-                    .entities
-                    .iter()
-                    .filter(|((guid, serial), _)| {
-                        *guid == *unit && allocation.is_none_or(|a| a == *serial)
-                    })
-                    .map(|(&(guid, allocation), &entity)| {
-                        Owner { guid, allocation }.at_entity(entity)
-                    })
-                    .collect();
-                for owner in owners {
-                    self.runtime.queue(Command::EntityRelease {
-                        owner,
-                        at: Some(*at),
-                    });
-                }
-                true
-            }
             PresentationDebt::RebuildFx { at, .. } => {
                 self.rebuilds
                     .push((bound.expect("resolved render entity"), *at));

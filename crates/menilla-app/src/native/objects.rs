@@ -562,11 +562,12 @@ impl WorldHost for Presentation<'_> {
             world.clear_client_item_cache();
         }
     }
-    fn control_frame(
+    fn control_frame_with_input(
         &mut self,
         objects: &mut ObjectWorld,
         commands: &crossbeam_channel::Sender<menilla_session::ClientCommand>,
         far_sight: bool,
+        on_axes: &mut dyn FnMut(bool, bool),
     ) -> control::ControlOutput {
         let load = self.world.as_ref().map(load_facts);
         let contacts = self
@@ -601,6 +602,7 @@ impl WorldHost for Presentation<'_> {
             contacts
                 .as_ref()
                 .map(|contacts| contacts as &dyn control::DeckContacts),
+            on_axes,
         );
         if let (Some(start), Some(total)) =
             (control_started, self.control_frame_time.as_deref_mut())

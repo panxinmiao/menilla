@@ -324,10 +324,6 @@ pub(super) fn unheld_state(
     Some(state)
 }
 
-pub(super) fn roster_aura_slots(shared: &SharedState, guid: u64) -> Vec<(u8, u16)> {
-    group::roster_aura_slots_in(as_of(shared).records, guid).collect()
-}
-
 /// Called by ObjectWorld's actual before-deactivate observer, while the old
 /// descriptor remains live. `unknown_object` is the current VM's text, absent
 /// with no VM; `zone` is the committed zone (the source reads 0 before commit).

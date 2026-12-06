@@ -44,9 +44,6 @@ pub(crate) struct AuraNodes {
     from: f32,
     to: f32,
     started: f32,
-    /// Whether [`apply_aura_alpha`] owns this unit's parts: while translucent, plus the one frame
-    /// at opaque that writes the settled alpha and hands the material back to its light law.
-    authoring: bool,
 }
 
 impl AuraNodes {

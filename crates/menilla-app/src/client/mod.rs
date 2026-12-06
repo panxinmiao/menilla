@@ -172,7 +172,8 @@ mod worn_display;
 pub use catalogs::ClientCatalogs;
 pub use group::{GroupDebt, GroupEffect, GroupFieldNotice};
 use host::SharedState;
-pub use host::{ClientHost, HostAction};
+pub use host::ClientHost;
+pub(crate) use host::HostAction;
 pub(crate) use loot::LootEffect;
 pub use names::{NameDebt, NameSignal};
 pub(crate) use npc_session::NpcVocal;
@@ -181,7 +182,6 @@ use policy::{LoginPolicy, PolicyEffects};
 use realmlist::Realmlist;
 pub use reputations::ReputationDebt;
 pub use selection_click::ClickBoundary;
-pub use selection_host::SelectionBoundary;
 use state::StateStore;
 pub use world::motion::BodyMotionWorld;
 pub use world::motion::control;
@@ -246,7 +246,7 @@ pub struct SessionFrame {
     pub world_events: Vec<SessionEvent>,
     /// Real server roster records selected for entry, before their wire request.
     pub entries: Vec<Character>,
-    pub actions: Vec<HostAction>,
+    pub(crate) actions: Vec<HostAction>,
     pub errors: Vec<String>,
     pub exit: Option<PolicyExit>,
     /// Canonical object changes in source notify order, for actual render owners.
@@ -347,7 +347,7 @@ pub struct NativeSession {
     name_lane: Vec<(u64, relation_host::FieldNotice)>,
     reputation_lane: Vec<(u64, reputation_host::ReputationNotice)>,
     group_lane: Vec<GroupDebt>,
-    selection_releases: Vec<(group::GroupStamp, u64, bool)>,
+    selection_releases: Vec<(group::GroupStamp, u64)>,
     attack_lane: Vec<(u64, AttackDebt)>,
     combat_lane: Vec<(u64, combat_lane::CombatNotice)>,
     item_lane: Vec<(u64, relation_host::PacketNotice)>,
@@ -515,7 +515,6 @@ impl NativeSession {
             caster_outdoors: None,
             bar_unit_outdoors: None,
             combat_presentation: Default::default(),
-            spell_body: Default::default(),
             selection: Default::default(),
             attack: Default::default(),
             sheaths: Default::default(),
@@ -1936,6 +1935,24 @@ impl NativeSession {
             self.install_world()?;
         }
         self.loot_roll_frame(ui_frame.elapsed);
+        // Process expired tutorial timers before Input and Net, as the source timer pass does.
+        if let Some(ui) = &mut self.world_ui {
+            let published = self
+                .shared
+                .borrow_mut()
+                .tutorials
+                .tick(std::time::Instant::now());
+            for id in published {
+                ui.script.hosted(&mut ui.host, |s| {
+                    tutorial::fire_published(s, id, |cue| {
+                        self.shared
+                            .borrow_mut()
+                            .actions
+                            .push(HostAction::SoundCue(cue))
+                    })
+                });
+            }
+        }
         // Duel timers run at the frame head before handling new world packets.
         let duel_tick = self.shared.borrow_mut().players.tick(Duration::from_secs_f32(dt));
         if let (Some(notice), Some(ui)) = (duel_tick, &mut self.world_ui) {
@@ -2928,9 +2945,42 @@ impl NativeSession {
             let commands = shared.commands.clone();
             shared.far_sight_validate_camera();
             let far_sight = shared.far_sight.on();
-            bindings.control_frame(&mut shared.objects, &commands, far_sight)
+            let SharedState { objects, tutorials, .. } = &mut *shared;
+            bindings.control_frame_with_input(
+                objects,
+                &commands,
+                far_sight,
+                &mut |moved, mouselooked| {
+                    if moved {
+                        tutorials.moved(motion_now, &commands);
+                    }
+                    if mouselooked {
+                        tutorials.mouselooked(&commands);
+                    }
+                },
+            )
         };
         self.control_effects(control_output.effects);
+        let motion_tips = {
+            let mut shared = self.shared.borrow_mut();
+            shared
+                .tutorials
+                .observe_motion(motion_now, control_output.swimming);
+            if self.world_ui.is_some() {
+                shared.tutorials.take_motion_tips()
+            } else {
+                Vec::new()
+            }
+        };
+        if let Some(ui) = self.world_ui.as_mut().filter(|_| !motion_tips.is_empty()) {
+            ui.script.hosted(&mut ui.host, |script| {
+                for published in motion_tips {
+                    tutorial::fire_published(script, published, |cue| {
+                        self.shared.borrow_mut().actions.push(HostAction::SoundCue(cue));
+                    });
+                }
+            });
+        }
         measure!(Control, control_started);
         let ui_feeds_started = clock();
         // Source area_trigger runs after Input has committed the pose which
@@ -2997,21 +3047,6 @@ impl NativeSession {
         }
         measure!(UiFeeds, ui_feeds_started);
         if let Some(ui) = &mut self.world_ui {
-            let published = self
-                .shared
-                .borrow_mut()
-                .tutorials
-                .tick(std::time::Instant::now());
-            for id in published {
-                ui.script.hosted(&mut ui.host, |s| {
-                    tutorial::fire_published(s, id, |cue| {
-                        self.shared
-                            .borrow_mut()
-                            .actions
-                            .push(HostAction::SoundCue(cue))
-                    })
-                });
-            }
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             let tick_started = std::time::Instant::now();
             let ui_tick_started = clock();

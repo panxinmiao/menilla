@@ -89,6 +89,30 @@ fn installed_chat_log_slash_toggle_appends_localized_lines_and_closes_on_logout(
     assert!(fs::read_to_string(&path)
         .unwrap()
         .ends_with("writing again\n"));
+    lua::<()>(
+        &mut session,
+        r#"
+        LootMoneyLines = {}
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("CHAT_MSG_MONEY")
+        f:SetScript("OnEvent", function() table.insert(LootMoneyLines, arg1) end)
+        "#,
+    );
+    send(&harness, SessionEvent::LootMoneyNotify { amount: 1234 });
+    pump(&mut session, &mut clock);
+    let (count, money): (u32, String) =
+        lua(&mut session, "return table.getn(LootMoneyLines), LootMoneyLines[1]");
+    assert_eq!(count, 1);
+    assert!(!money.is_empty());
+    let logged_money = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        logged_money
+            .lines()
+            .filter_map(|line| line.split_once("  ").map(|(_, text)| text))
+            .filter(|text| *text == money.as_str())
+            .count(),
+        1
+    );
     assert!(session.shared.borrow().chat_logs.recording(false));
     session.shutdown().unwrap();
     assert!(!session.shared.borrow().chat_logs.recording(false));

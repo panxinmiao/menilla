@@ -2,7 +2,10 @@
 //! This reads existing relation/loot/GO policies; it never elects a target or
 //! changes an object's fields to manufacture an interaction affordance.
 use super::*;
-use crate::client::gameobjects::npc::{self, ServiceArm};
+use crate::client::gameobjects::{
+    npc::{self, ServiceArm},
+    strategy::CORPSE_INTERACT_RANGE_SQ,
+};
 use menilla_world::{
     effects::client::Owner,
     environment::reticle::GroundReticle,
@@ -78,12 +81,12 @@ fn unit_cursor(
             return Some(loot_stem(
                 auto_loot,
                 shift,
-                !(held == Some(guid) || held.is_none() && (auto || dist_sq <= 25.)),
+                !(held == Some(guid) || held.is_none() && (auto || dist_sq <= CORPSE_INTERACT_RANGE_SQ)),
             ));
         }
         return (object.fields.corpse_pvp_insignia()
             && s.action_state.learned.skin_player_corpse.is_some())
-        .then(|| stemmed("Skin", dist_sq > 25.));
+        .then(|| stemmed("Skin", dist_sq > CORPSE_INTERACT_RANGE_SQ));
     }
     let reach =
         (me.fields.unit_combat_reach() + object.fields.unit_combat_reach() + 1.333_33).max(5.);
@@ -397,6 +400,7 @@ fn location_preview(
         acceptable,
     })
 }
+#[cfg(not(any(feature = "test-support", feature = "rdg-profile")))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn frame(
     ui: &mut StockUi<ClientHost>,
@@ -408,21 +412,7 @@ pub(crate) fn frame(
     covered: bool,
     shift: bool,
 ) -> anyhow::Result<Facts> {
-    frame_impl(
-        ui,
-        engine,
-        world,
-        cache,
-        position,
-        looking,
-        covered,
-        shift,
-        #[cfg(all(
-            not(target_arch = "wasm32"),
-            any(feature = "test-support", feature = "rdg-profile")
-        ))]
-        &mut |_, _| {},
-    )
+    frame_impl(ui, engine, world, cache, position, looking, covered, shift)
 }
 
 #[cfg(all(

@@ -13,12 +13,6 @@ use benilla_ui::script::{
     ScriptCall, UiScript, EQUIPMENT_BAG,
 };
 use menilla_session::ClientCommand;
-#[derive(Clone, Debug)]
-pub enum MerchantBoundary {
-    /// The source quest-log item-bought walk, before the window stock signal. Its owner must
-    /// read the actual log/quest records; no synthetic quest progress is composed here.
-    Bought { entry: u32, count: u32 },
-}
 fn reads<'a>(s: &'a SharedState, c: &'a ClientCatalogs) -> MerchantReads<'a> {
     MerchantReads {
         open: &s.merchant,
@@ -281,10 +275,6 @@ impl ClientHost {
     pub(super) fn deliver_merchant_notice(&mut self, script: &mut UiScript, notice: Notice) {
         match notice {
             Notice::Open { vendor, items } => self.merchant_open_here(script, vendor, items),
-            Notice::Show => {
-                script.fire_event("MERCHANT_SHOW", vec![]);
-                script.signal_point(self);
-            }
             Notice::Update => {
                 script.fire_event("MERCHANT_UPDATE", vec![]);
                 script.signal_point(self);

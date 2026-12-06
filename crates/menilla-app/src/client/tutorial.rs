@@ -1,6 +1,7 @@
 //! Pinned631 tutorial banks and the selection/reputation trigger owners.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 //! Native ingress dispatches triggers at its source place, with no lock across Lua.
+//! World-entry and input sites follow Benilla 010f9e49's tutorial state and input hooks.
 use benilla_protocol::ObjectFields;
 use benilla_ui::script::{ScriptValue, TutorialCall, UiScript};
 use crossbeam_channel::Sender;
@@ -137,6 +138,7 @@ pub(crate) fn select_tutorial(f: SelectFacts, players_fired: bool) -> Option<u32
 
 /// The Targeting popup's delay at its one site (`0x514a8d mov edx,0x2710`).
 pub(crate) const TARGETING_DELAY_MS: u32 = 10_000;
+const MOVEMENT_SILENCE: Duration = Duration::from_secs(90);
 
 /// A send the acknowledges and the verbs owe the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +166,9 @@ pub(crate) struct TutorialState {
     acknowledged: Option<Vec<u8>>,
     timers: Vec<(u32, Instant)>,
     sends: Vec<TutorialSend>,
+    movement_idle_since: Option<Instant>,
+    swimming: Option<bool>,
+    motion_tips: Vec<u32>,
 }
 impl TutorialState {
     pub(crate) fn enabled(&self) -> bool {
@@ -206,6 +211,9 @@ impl TutorialState {
 
     /// The bring-up `0x4b5330`: both banks zeroed if present (the bit count stays).
     pub(crate) fn world_enter(&mut self) {
+        self.movement_idle_since = Some(Instant::now());
+        self.swimming = None;
+        self.motion_tips.clear();
         for bank in [&mut self.fire_once, &mut self.acknowledged]
             .into_iter()
             .flatten()
@@ -218,6 +226,47 @@ impl TutorialState {
     /// interface that was up.
     pub(crate) fn world_leave(&mut self) {
         self.timers.clear();
+        self.movement_idle_since = None;
+        self.swimming = None;
+        self.motion_tips.clear();
+    }
+
+    /// The movement emitter acknowledges Movement before arming Targeting (0x514a88).
+    pub(crate) fn moved(&mut self, now: Instant, commands: &Sender<ClientCommand>) {
+        self.movement_idle_since = None;
+        self.acknowledge(id::MOVEMENT);
+        self.flush(commands);
+        let _ = self.trigger(id::TARGETING, TARGETING_DELAY_MS, now);
+    }
+
+    pub(crate) fn mouselooked(&mut self, commands: &Sender<ClientCommand>) {
+        self.acknowledge(id::CAMERAS);
+        self.flush(commands);
+    }
+
+    /// The source post-net idle pass (0x483000).
+    fn movement_idle(&mut self, now: Instant) -> Option<u32> {
+        self.movement_idle_since
+            .take_if(|at| now.saturating_duration_since(*at) >= MOVEMENT_SILENCE)?;
+        Some(id::MOVEMENT)
+    }
+
+    /// StartSwimming fires only on a later dry-to-wet edge (0x60dfa1).
+    pub(crate) fn observe_motion(&mut self, now: Instant, swimming: Option<bool>) {
+        let movement = self.movement_idle(now);
+        let swimming = swimming
+            .is_some_and(|sample| self.swimming.replace(sample) == Some(false) && sample);
+        for id in movement.into_iter().chain(swimming.then_some(id::SWIMMING)) {
+            if let Some(published) = self.fire_now(id) {
+                self.motion_tips.push(published);
+            }
+        }
+    }
+
+    /// The motion events keep their original fire-once decision until a VM
+    /// can receive them.
+    pub(crate) fn take_motion_tips(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.motion_tips)
     }
 
     /// `TriggerTutorial(id, delayMs)` (`0x4b5390`): the published id to fire now for no delay;
@@ -390,6 +439,51 @@ mod tests {
         );
         assert!(t.sends.is_empty(), "the trigger sends nothing");
         assert_eq!(t.trigger(300, 0, now), None, "past the bank: a no-op");
+    }
+
+    #[test]
+    fn movement_acknowledges_once_and_arms_targeting_from_the_first_input() {
+        let now = Instant::now();
+        let (commands, out) = crossbeam_channel::unbounded();
+        let mut t = banked();
+        t.world_enter();
+        t.movement_idle_since = Some(now);
+        assert_eq!(t.movement_idle(now + Duration::from_secs(1)), None);
+        t.moved(now + Duration::from_secs(2), &commands);
+        assert!(matches!(
+            out.try_recv().unwrap(),
+            ClientCommand::TutorialFlag { id: id::MOVEMENT }
+        ));
+        t.moved(now + Duration::from_secs(3), &commands);
+        assert!(out.try_recv().is_err());
+        assert!(t.tick(now + Duration::from_millis(11_999)).is_empty());
+        assert_eq!(t.tick(now + Duration::from_secs(12)), [id::TARGETING + 1]);
+        assert_eq!(t.movement_idle(now + MOVEMENT_SILENCE), None);
+
+        t.world_leave();
+        t.world_enter();
+        t.movement_idle_since = Some(now);
+        assert_eq!(t.movement_idle(now + Duration::from_secs(89)), None);
+        assert_eq!(t.movement_idle(now + MOVEMENT_SILENCE), Some(id::MOVEMENT));
+        assert_eq!(t.movement_idle(now + MOVEMENT_SILENCE), None);
+    }
+
+    #[test]
+    fn motion_tips_wait_for_the_interface_and_clear_on_world_leave() {
+        let now = Instant::now();
+        let mut t = banked();
+        t.world_enter();
+        t.movement_idle_since = Some(now);
+        t.observe_motion(now, Some(false));
+        t.observe_motion(now + MOVEMENT_SILENCE, Some(true));
+        t.observe_motion(now + MOVEMENT_SILENCE, Some(true));
+        assert_eq!(t.take_motion_tips(), [id::MOVEMENT + 1, id::SWIMMING + 1]);
+        assert!(t.take_motion_tips().is_empty());
+        t.world_enter();
+        t.observe_motion(now, Some(false));
+        t.observe_motion(now, Some(true));
+        t.world_leave();
+        assert!(t.take_motion_tips().is_empty());
     }
 
     /// The delayed leg holds the id until due; an acknowledge cancels it.

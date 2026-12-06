@@ -735,47 +735,6 @@ impl LootState {
         self.steps.clear();
     }
 
-    /// The lane's queued unlock steps, taken unfired, in order, each flagged when it needs a live
-    /// item object.
-    #[cfg(test)]
-    pub(crate) fn take_queued_unlocks(&mut self) -> Vec<(u64, bool)> {
-        let mut out = Vec::new();
-        self.steps.retain(|(_, s)| match s {
-            Step::Unlock(g, live, _) => {
-                out.push((*g, *live));
-                false
-            }
-            _ => true,
-        });
-        out
-    }
-
-    /// The lane's queued release steps, taken unsent, in order.
-    #[cfg(test)]
-    pub(crate) fn take_queued_releases(&mut self) -> Vec<u64> {
-        let mut out = Vec::new();
-        self.steps.retain(|(_, s)| match s {
-            Step::Release(g) => {
-                out.push(*g);
-                false
-            }
-            _ => true,
-        });
-        out
-    }
-
-    /// The guids the lane's queued unlock steps will unlock, in order.
-    #[cfg(test)]
-    pub(crate) fn queued_unlocks(&self) -> Vec<u64> {
-        self.steps
-            .iter()
-            .filter_map(|(_, s)| match s {
-                Step::Unlock(g, ..) => Some(*g),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Owe the window teardown's `UnlockItem` on its source, which runs only when the source
     /// resolves as a live item object (`0x48f299`/`0x48f2ab`, `0x4c1cdf`/`0x4c1d23`): checked
     /// where the unlocks run, against the objects.
@@ -815,30 +774,6 @@ impl LootState {
     /// The next owed unlock, flagged when it needs a live item object.
     fn take_item_unlock(&mut self) -> Option<(u64, bool)> {
         (!self.item_unlocks.is_empty()).then(|| self.item_unlocks.remove(0))
-    }
-
-    /// The last push queued, taken off the lane.
-    #[cfg(test)]
-    fn take_push(&mut self) -> Option<PendingReceive> {
-        let at = self
-            .steps
-            .iter()
-            .rposition(|(_, s)| matches!(s, Step::Push(..)))?;
-        match self.steps.remove(at)?.1 {
-            Step::Push(r, _) => Some(r),
-            _ => None,
-        }
-    }
-
-    /// Queued and waiting pushes, for the net handler's self-gate test.
-    #[cfg(test)]
-    pub(crate) fn pending_receive_count(&self) -> usize {
-        let queued = self
-            .steps
-            .iter()
-            .filter(|(_, s)| matches!(s, Step::Push(..)))
-            .count();
-        queued + self.waiting.len()
     }
 
     /// The open loot's guid; the chest lid watcher in [`crate::go_anim`] reads it too.
@@ -1263,12 +1198,6 @@ pub enum LootEffect {
     },
     Deselect(u64),
     Money(String),
-    /// The stock UI event already fired; the independent optional chat-file
-    /// tee/logging owner still owes this line, never another UI dispatch.
-    ChatFileTee {
-        event: &'static str,
-        text: String,
-    },
 }
 impl calls::LootSteps<'_> {
     fn after_close(&mut self, closed: Option<u64>) {

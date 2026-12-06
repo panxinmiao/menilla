@@ -38,6 +38,7 @@ impl Client {
     pub(super) fn presentation_input_held(&self) -> bool {
         self.present_held()
     }
+    #[cfg(feature = "test-support")]
     pub(super) fn query_input_held(&self) -> bool {
         !self.cover.active
             && self

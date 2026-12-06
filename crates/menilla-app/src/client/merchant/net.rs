@@ -9,7 +9,6 @@ pub(crate) enum Notice {
         vendor: u64,
         items: Vec<VendorItem>,
     },
-    Show,
     Update,
     Line(&'static str),
     Unlock(u64),

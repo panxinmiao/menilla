@@ -1,5 +1,5 @@
 //! Immutable packet receipt identities; no descriptor, pose or spell ownership.
-use super::{combat_presentation::PresentationDebt, NativeSession};
+use super::combat_presentation::PresentationDebt;
 use benilla_protocol::SessionEvent;
 use menilla_session::world::{ObjectNotice, ObjectWorld};
 use std::collections::BTreeMap;
@@ -159,36 +159,11 @@ pub(crate) fn morph_notice(
             unit: guid,
             allocation: record.allocation,
             spell_id,
+            #[cfg(test)]
             at: super::group::stamp(),
         })
         .collect()
 }
-impl NativeSession {
-    /// Root emits the cut beside the existing synchronous display-notify publication.
-    pub(crate) fn collect_spell_fx_display_notice(&mut self, notice: &ObjectNotice) {
-        let mut s = self.shared.borrow_mut();
-        if let Some(debt) = display_notice(
-            notice,
-            &s.objects,
-            &self.names_watch,
-            Some(&self.catalogs.creatures),
-        ) {
-            s.combat_presentation.queue_fx_notice(debt);
-        }
-        if let Some(debt) = aura_notice(notice, &s.objects) {
-            s.combat_presentation.queue_fx_notice(debt);
-        }
-        let morph = morph_notice(
-            notice,
-            &s.objects,
-            self.catalogs.spells.as_ref().map(|s| &s.catalog),
-        );
-        for debt in morph {
-            s.combat_presentation.queue_fx_notice(debt);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -65,7 +65,7 @@ fn installed_sound_cache_releases_old_pcm_after_the_last_voice() {
 #[ignore = "requires installed MPQs and WOW_NOSOUND=1; isolated coin PCM"]
 fn installed_coin_uses_the_sfx_volume_and_suppresses_overlapping_playback() {
     let mut audio = audio();
-    let mut script = benilla_ui::script::UiScript::new().unwrap();
+    let script = benilla_ui::script::UiScript::new().unwrap();
     script.register_cvars([("SoundVolume", "1"), ("MasterVolume", "1")]);
     let frames = audio.status().sample_rate as usize;
     for volume in [1, 0] {

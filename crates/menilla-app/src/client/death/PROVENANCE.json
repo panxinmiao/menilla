@@ -59,7 +59,7 @@
     "fixture": "Reuses existing casting_integration_tests installed read-only MPQ/Spell.dbc/FrameXML and MemoryNet setup. Real packet parsers, canonical descriptor notifications, stock DEATH popup button and call host, actual commands and exact source builders for reclaim/accept/decline/healer and real effect94 soulstone CMSG_USE_ITEM body, unchanged health/item count, name replacement/refusal, ghost-step state observers, original ordinary-item lock/quest/cast branches, worldport/UI-init callback cuts, and actual control-loss/worldport/recreate proving unghost before HasFullControl rises. No GPU, private account, socket or live-server acceptance claimed."
   },
   "boundaries": [
-    "Original death chat-line / durability chat formatting has no migrated production shared formatter yet; DurabilityDamageDeath remains a typed CombatLog debt. This manifest does not claim those red/death lines rendered.",
+    "Death and durability combat chat now use the session's combat-event lane; the stock FrameXML outcomes test covers the durability line.",
     "Other ui_dialog_verbs families (meeting stone, binder, battleground queues, summon, instance countdown, etc.) are outside this death owner.",
     "Actual ReloadUI request/cascade lifecycle is not asserted by merely testing its UI-init release-zero seam.",
     "No engine-independent upstream crate was modified."

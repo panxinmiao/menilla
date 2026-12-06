@@ -61,7 +61,7 @@ impl GxSource {
                 .parts
                 .iter()
                 .filter(|part| part.state.drawn)
-                .map(|part| part.node)
+                .map(|part| part.draw.node)
         })
     }
 
@@ -105,7 +105,7 @@ impl GxSource {
                 if state.drawn {
                     draws.push(OpaqueDrawIdentity {
                         node: *leaves
-                            .get(&part.node)
+                            .get(&part.draw.node)
                             .context("retained WMO cohort changed")?,
                         ..part.draw
                     });

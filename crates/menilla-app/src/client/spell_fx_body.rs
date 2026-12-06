@@ -1,10 +1,9 @@
 //! Pinned631 body CharProc/pin presentation over canonical units and one aura watcher.
-use super::{
-    NativeSession,
-    auras::visual::{self, AuraNodes},
-    host::SharedState,
-};
-use benilla_formats::{CharProc, CreatureCatalog};
+use super::auras::visual::{self, AuraNodes};
+#[cfg(test)]
+use super::NativeSession;
+use benilla_formats::CharProc;
+#[cfg(test)]
 use menilla_session::world::ObjectWorld;
 use menilla_world::{effects::client::Owner, presentation::actors::SpellBodyFrame};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,7 +45,7 @@ impl UnitBody {
         }
     }
 }
-pub(crate) struct SpellBodyState<K: Ord = Owner> {
+pub(crate) struct SpellBodyState<K: Ord> {
     units: BTreeMap<K, UnitBody>,
 }
 impl<K: Ord> Default for SpellBodyState<K> {
@@ -116,101 +115,15 @@ impl<K: Ord> SpellBodyState<K> {
         self.units.clear();
     }
 }
-impl SpellBodyState<Owner> {
-    fn frames(
-        &mut self,
-        objects: &ObjectWorld,
-        catalog: &CreatureCatalog,
-        now: f32,
-    ) -> Vec<SpellBodyFrame> {
-        self.units.retain(|owner, _| {
-            objects
-                .object(owner.guid)
-                .is_some_and(|r| r.allocation == owner.allocation && r.is_unit())
-        });
-        let mut units = objects
-            .objects()
-            .filter(|(_, r)| r.is_unit())
-            .collect::<Vec<_>>();
-        units.sort_by_key(|(_, r)| r.listed);
-        units
-            .into_iter()
-            .map(|(guid, r)| {
-                let owner = Owner {
-                    guid,
-                    allocation: r.allocation,
-                };
-                let base = r
-                    .fields
-                    .unit_displayid()
-                    .and_then(|id| u32::try_from(id).ok())
-                    .and_then(|id| catalog.display_base_alpha(id))
-                    .unwrap_or(1.);
-                self.units
-                    .entry(owner)
-                    .or_insert_with(|| UnitBody::new(base, now))
-                    .frame(owner, base, now)
-            })
-            .collect()
-    }
-}
-
+#[cfg(test)]
 impl NativeSession {
     /// Move an installed fixture's one canonical descriptor owner into the
     /// actual session; no copied descriptors or fabricated Lua getter.
-    #[cfg(test)]
     pub(crate) fn adopt_spell_body_fixture_objects(&self, objects: ObjectWorld) {
         self.shared.borrow_mut().objects = objects;
     }
-    #[cfg(test)]
     pub(crate) fn spell_body_fixture_event(&self, event: &benilla_protocol::SessionEvent) {
         self.shared.borrow_mut().objects.apply(event).unwrap();
-    }
-    pub(crate) fn clear_spell_body(&self) {
-        self.shared.borrow_mut().spell_body.clear();
-    }
-    pub(crate) fn spell_body_begin(
-        &self,
-        owner: Owner,
-        spell: u32,
-        procs: &[CharProc],
-        animation: Option<u16>,
-        now: f32,
-    ) {
-        let mut s = self.shared.borrow_mut();
-        let Some(record) = s
-            .objects
-            .object(owner.guid)
-            .filter(|r| r.allocation == owner.allocation && r.is_unit())
-        else {
-            return;
-        };
-        let base = record
-            .fields
-            .unit_displayid()
-            .and_then(|id| u32::try_from(id).ok())
-            .and_then(|id| self.catalogs.creatures.display_base_alpha(id))
-            .unwrap_or(1.);
-        s.spell_body
-            .begin(owner, spell, procs, animation, base, now);
-    }
-    pub(crate) fn spell_body_reap(&self, owner: Owner, spell: u32, now: f32) {
-        self.shared.borrow_mut().spell_body.reap(owner, spell, now);
-    }
-    pub(crate) fn spell_body_release(&self, owner: Owner) {
-        self.shared.borrow_mut().spell_body.units.remove(&owner);
-    }
-    /// Before actor_combat_frame/driver.sync, exactly once per source frame.
-    /// Merge these pin/rate/recompute fields into that one ActorCombatFrame;
-    /// apply_client_spell_body_frames feeds the separate standing material law.
-    pub(crate) fn spell_body_frames(&self, now: f32) -> Vec<SpellBodyFrame> {
-        let mut s = self.shared.borrow_mut();
-        let SharedState {
-            objects,
-            spell_body,
-            ..
-        } = &mut *s;
-        spell_body.frames(objects, &self.catalogs.creatures, now)
     }
 }
 
@@ -329,17 +242,23 @@ mod tests {
         };
         let mut state = SpellBodyState::default();
         state.begin(old, 1, &[proc(14, 0.5), proc(11, 0.)], Some(14), 1., 0.);
-        let old_frame = state
-            .frames(&objects, &CreatureCatalog::default(), 0.5)
-            .remove(0);
+        let old_frame = state.frame_for(old, old, 1., 0.5);
         assert!(old_frame.alpha < 1.);
         assert_eq!(old_frame.animation_rate, Some(0.));
         objects.apply(&SessionEvent::ObjectDestroyed(7)).unwrap();
         objects.apply(&create()).unwrap();
         objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
-        let new = state
-            .frames(&objects, &CreatureCatalog::default(), 0.6)
-            .remove(0);
+        state.retain(|owner| {
+            objects
+                .object(owner.guid)
+                .is_some_and(|record| record.allocation == owner.allocation)
+        });
+        assert!(!state.units.contains_key(&old));
+        let owner = Owner {
+            guid: 7,
+            allocation: objects.object(7).unwrap().allocation,
+        };
+        let new = state.frame_for(owner, owner, 1., 0.6);
         assert_ne!(new.owner.allocation, old.allocation);
         assert_eq!(new.alpha, 1.);
         assert_eq!(new.tint, None);

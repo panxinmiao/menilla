@@ -393,9 +393,6 @@ impl Portraits {
             b.binding = None;
         }
     }
-    pub fn drain(&mut self, held_ready: impl FnMut(u64) -> Option<bool>) -> Vec<u64> {
-        self.marks.drain(held_ready)
-    }
     fn file_display(&mut self, index: usize) {
         let b = &self.booths[index];
         if b.settled() {

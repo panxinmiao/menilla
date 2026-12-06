@@ -218,12 +218,6 @@ impl Default for ClientActors {
     }
 }
 impl ClientActors {
-    pub(crate) fn pending(&self) -> usize {
-        self.actors
-            .values()
-            .filter(|a| matches!(a.status, ActorStatus::PendingItems(_)) || a.preparing.is_some() || a.mount.preparing.is_some())
-            .count()
-    }
     pub(crate) fn cache_item(&mut self, entry: u32, item: &ItemInfo) {
         self.items.insert(
             entry,

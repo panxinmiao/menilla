@@ -99,12 +99,14 @@ impl AccountData {
         self.readers[section] = true;
         !self.pending[section]
     }
+    #[cfg(test)]
     pub fn pending(&self, section: usize) -> bool {
         self.pending[section]
     }
     pub fn take_owed(&mut self, section: usize) -> bool {
         self.owed[section].take().is_some()
     }
+    #[cfg(test)]
     pub fn owed_at(&self, section: usize) -> Option<u64> {
         self.owed[section]
     }

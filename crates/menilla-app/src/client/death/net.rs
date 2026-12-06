@@ -246,12 +246,6 @@ impl NativeSession {
                 return false; // the existing controller remains the one mode/ack owner
             }
             SessionEvent::PlayerSkinned { free_repop } => notices.push(Notice::Skinned(*free_repop)),
-            SessionEvent::DurabilityDamageDeath => {
-                self.shared
-                    .borrow_mut()
-                    .actions
-                    .push(HostAction::CombatLog(event.clone()));
-            }
             _ => return false,
         }
         for notice in notices {

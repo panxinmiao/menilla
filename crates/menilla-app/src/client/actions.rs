@@ -58,14 +58,6 @@ pub(crate) enum ActionDebt {
     },
     Tutorial(u32),
     SendFailed(&'static str),
-    Unbound(ActionBoundary),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ActionBoundary {
-    ItemUse { entry: u32 },
-    ItemSlotRecord { entry: u32 },
-    PetBook { spell: u32 },
 }
 
 pub(crate) fn signal(event: &'static str) -> ActionDebt {
@@ -225,6 +217,7 @@ impl ActionSlots {
 
     /// Whether our player's arrival has loaded this login's bar ([`Self::load_staged`]) since the
     /// game entry emptied it.
+    #[cfg(test)]
     pub(crate) fn loaded(&self) -> bool {
         self.loaded
     }

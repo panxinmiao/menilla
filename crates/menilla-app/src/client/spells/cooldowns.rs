@@ -260,11 +260,6 @@ impl Cooldowns {
         self.log.head()
     }
 
-    /// Whether the lane's log holds a signal ([`super::lanes::LaneApp::lane_raises`]).
-    pub(crate) fn lane_raises(&self) -> bool {
-        self.log.raises()
-    }
-
     /// The drain's rewind of the list to the span's start, once per drain: whether it rewound
     /// now.
     pub(crate) fn rewind(&mut self) -> bool {
@@ -284,17 +279,6 @@ impl Cooldowns {
     /// The drain's end: the list as the span left it, with whatever the drain wrote in its place.
     pub(crate) fn end_replay(&mut self) {
         self.log.finish(&mut self.records);
-    }
-
-    /// The log dropped unreplayed, while no in-game interface is up to hear it.
-    pub(crate) fn drop_log(&mut self) {
-        self.log.drop_all();
-    }
-
-    /// The signals logged and not yet fired, in order.
-    #[cfg(test)]
-    pub(crate) fn logged_signals(&self) -> Vec<Signal> {
-        self.log.signals()
     }
 
     /// How many records the list holds, elapsed ones included.

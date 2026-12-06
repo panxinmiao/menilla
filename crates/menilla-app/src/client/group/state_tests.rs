@@ -19,12 +19,6 @@ fn sub(name: &str, guid: u64, subgroup: u8) -> GroupMemberEntry {
         ..member(name, guid)
     }
 }
-fn threshold(n: u8) -> UiError {
-    UiError::args(
-        "ERR_SET_LOOT_THRESHOLD_S",
-        vec![FillArg::Global(format!("ITEM_QUALITY{n}_DESC"))],
-    )
-}
 fn loot_list(g: &mut GroupState, loot: GroupLootInfo) -> (Vec<UiError>, Vec<GroupSignal>) {
     let cached = |guid: u64| (guid == THRALL).then(|| "Thrall".to_string());
     let lines = g

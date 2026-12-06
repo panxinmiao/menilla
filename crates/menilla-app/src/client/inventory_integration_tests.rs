@@ -932,6 +932,86 @@ fn installed_server_posture_stops_attack_and_stows_even_without_a_ui() {
 }
 
 #[test]
+#[ignore = "requires installed FrameXML and client data (MYTH_WOW_DATA); MemoryNet"]
+fn installed_item_deactivation_closes_its_loot_then_cancels_its_cast() {
+    let (mut s, h, mut t) = setup();
+    let other = STACK + 1;
+    send(&h, item(STACK, ENTRY, 1, false, &[]));
+    send(&h, item(other, ENTRY, 1, false, &[]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    s.shared.borrow_mut().loot_latch.0 = Some(STACK);
+    send(
+        &h,
+        SessionEvent::LootResponse {
+            guid: STACK,
+            loot_type: benilla_protocol::messages::loot_type::CORPSE,
+            gold: 15,
+            items: vec![],
+        },
+    );
+    pump(&mut s, &mut t);
+    assert_eq!(s.shared.borrow().loot.source(), Some(STACK));
+    {
+        let mut shared = s.shared.borrow_mut();
+        let state = &mut shared.spell_state;
+        state.pending.fill_record();
+        state.pending.fill_record_spell(1000);
+        state.pending.fill_record_item(Some(STACK));
+        state.push(
+            1000,
+            super::spells::Held::Cast {
+                item_flags: Some(benilla_protocol::messages::ITEM_FLAG_PLAYERCAST),
+                item: Some(STACK),
+            },
+        );
+    }
+    h.commands.try_iter().for_each(drop);
+
+    send(&h, SessionEvent::ObjectDestroyed(other));
+    pump(&mut s, &mut t);
+    assert_eq!(s.shared.borrow().loot.source(), Some(STACK));
+    assert_eq!(s.shared.borrow().spell_state.pending.current(), Some(1000));
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::LootRelease { .. })));
+
+    lua::<()>(
+        &mut s,
+        r#"
+        LootDeactivation = {}
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("ITEM_LOCK_CHANGED")
+        f:RegisterEvent("LOOT_CLOSED")
+        f:RegisterEvent("SPELLCAST_FAILED")
+        f:SetScript("OnEvent", function() table.insert(LootDeactivation, event) end)
+        "#,
+    );
+    send(&h, SessionEvent::ObjectsRemoved(vec![STACK]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    let shared = s.shared.borrow();
+    assert!(shared.objects.object(STACK).is_none());
+    assert_eq!(shared.loot.source(), None);
+    assert_eq!(shared.loot_latch.0, None);
+    assert_eq!(shared.spell_state.pending.current(), None);
+    drop(shared);
+    assert_eq!(
+        lua::<String>(&mut s, "return table.concat(LootDeactivation, ',')"),
+        "ITEM_LOCK_CHANGED,ITEM_LOCK_CHANGED,LOOT_CLOSED,SPELLCAST_FAILED"
+    );
+    let sent: Vec<_> = h.commands.try_iter().collect();
+    assert_eq!(
+        sent.iter()
+            .filter(|c| matches!(c, ClientCommand::LootRelease { guid: STACK }))
+            .count(),
+        1
+    );
+    assert!(!sent.iter().any(|c| matches!(c, ClientCommand::CancelCast { .. })));
+}
+
+#[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); explicit click harness, no GPU/OS/account/server"]
 fn installed_right_click_loot_coin_bind_take_and_close_wait_for_server() {
     let (mut s, h, mut t) = setup();

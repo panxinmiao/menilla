@@ -139,13 +139,6 @@ impl CooldownLog {
         }
     }
 
-    /// Whether the log holds a signal: its replay raises an event.
-    pub(super) fn raises(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|(_, entry)| matches!(entry, Entry::Signal(_)))
-    }
-
     /// Rewind `records` to the log's start, once per drain: whether it did so now.
     pub(super) fn rewind(&mut self, records: &mut Vec<Record>) -> bool {
         if self.replaying {
@@ -193,24 +186,5 @@ impl CooldownLog {
         });
         self.replaying = false;
         self.start = None;
-    }
-
-    /// Everything logged, dropped unreplayed: no in-game interface is up to hear it.
-    pub(super) fn drop_all(&mut self) {
-        self.entries.clear();
-        self.start = None;
-        self.replaying = false;
-    }
-
-    /// The signals logged and not yet fired, in order.
-    #[cfg(test)]
-    pub(super) fn signals(&self) -> Vec<Signal> {
-        self.entries
-            .iter()
-            .filter_map(|(_, e)| match e {
-                Entry::Signal(s) => Some(*s),
-                Entry::Write(_) => None,
-            })
-            .collect()
     }
 }

@@ -99,9 +99,6 @@ impl QuestLog {
         let at = self.events.partition_point(|(s, _)| *s < stamp);
         self.events.insert(at, (stamp, event));
     }
-    pub(crate) fn peek_stamp(&self) -> Option<u64> {
-        self.events.front().map(|(s, _)| *s)
-    }
     pub(crate) fn pop_until(&mut self, until: Option<u64>) -> Option<(u64, QuestEvent)> {
         self.events
             .front()

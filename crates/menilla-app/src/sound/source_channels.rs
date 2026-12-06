@@ -334,10 +334,12 @@ impl ViewerAudio {
             c.source == Some(unit) && matches!(c.latch, SourceLatch::Voice(_))
         });
     }
-    pub(crate) fn source_stop_emote(&mut self, unit: SourceSoundOwner) {
+    #[cfg(test)]
+    fn source_stop_emote(&mut self, unit: SourceSoundOwner) {
         self.source_stop_where(|c| c.source == Some(unit) && c.latch == SourceLatch::EmoteVoice);
     }
-    pub(crate) fn source_stop_unit(&mut self, unit: SourceSoundOwner) {
+    #[cfg(test)]
+    fn source_stop_unit(&mut self, unit: SourceSoundOwner) {
         self.source_stop_where(|c| c.source == Some(unit));
     }
     pub(crate) fn source_clear_units(&mut self) {

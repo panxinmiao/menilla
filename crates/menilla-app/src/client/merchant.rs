@@ -60,11 +60,6 @@ impl MerchantOpen {
         self.pending = 0;
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_open(&self) -> bool {
-        self.vendor.is_some()
-    }
-
     /// The row at a 1-based index: `CMSG_BUY_ITEM` buys by its entry, not by its vendor slot.
     pub(crate) fn row_at(&self, index_1based: u32) -> Option<&VendorItem> {
         index_1based

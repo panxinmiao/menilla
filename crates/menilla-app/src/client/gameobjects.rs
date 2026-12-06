@@ -86,14 +86,6 @@ pub(crate) enum GoColumn {
     NotInCombat,
 }
 
-/// Whether the object's own type has an `id` column at all (`0x621b00` gives no −1).
-pub(crate) fn has_column(go: &ObjectFields, id: GoColumn) -> bool {
-    u32::try_from(go.gameobject_type_id())
-        .ok()
-        .and_then(|t| data_column(t, id))
-        .is_some()
-}
-
 /// `0x621b00(type, id)` for the ids of [`GoColumn`]: the index of `id` in the type's id array
 /// (`[0x80d7a4 + 20·type]`, counted by `[0x80d7a0 + 20·type]`), or `None` where the type has no
 /// such column.
@@ -548,8 +540,8 @@ pub(crate) fn cursor_at_distance(
     let cursor =
         slots.and_then(|slots| c.inventory.lock_types.as_ref()?.cursor_name(slots[0].index));
     let stem = match ty {
-        9 => "Inspect",
-        18 | 19 | 28 => "Mail",
+        strategy::GO_TYPE_TEXT => "Inspect",
+        strategy::GO_TYPE_RITUAL | strategy::GO_TYPE_MAILBOX | strategy::GO_TYPE_28 => "Mail",
         _ => match cursor {
             Some("PickLock") => "PickLock",
             Some("GatherHerbs") => "GatherHerbs",

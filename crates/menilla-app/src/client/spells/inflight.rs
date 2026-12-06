@@ -27,11 +27,6 @@ struct PendingCastState {
 }
 
 impl PendingCast {
-    /// A cast is outstanding: the next press meets `0x6e4d97`'s refusal.
-    #[cfg(test)]
-    pub(crate) fn in_flight(&self) -> bool {
-        self.current().is_some()
-    }
 
     /// The outstanding cast's spell id, which `HandleCastResult 0x6e7330` (`0x6e7408`) and
     /// `IsCurrentAction`'s checked state key on.
@@ -49,13 +44,6 @@ impl PendingCast {
             return;
         }
         self.slot = Some(PendingCastState { spell_id, item });
-    }
-
-    /// [`Self::push_cast`] with no item object. `_sent` is the press time its callers stamp,
-    /// which the slot does not keep.
-    #[cfg(test)]
-    pub(crate) fn push(&mut self, spell_id: u32, item_flags: Option<u32>, _sent: Instant) {
-        self.push_cast(spell_id, item_flags, None);
     }
 
     /// The guid of the item the outstanding cast came from.
@@ -217,24 +205,6 @@ impl QueuedMeleeSpell {
     /// The strike in the in-flight slot.
     pub(crate) fn current(&self) -> Option<u32> {
         self.slot
-    }
-
-    /// The strike the save holds.
-    #[cfg(test)]
-    pub(crate) fn saved(&self) -> Option<u32> {
-        self.save
-    }
-
-    /// The strike in the slot with nothing over it, the save untouched.
-    #[cfg(test)]
-    pub(crate) fn arm(&mut self, spell_id: u32) {
-        self.slot = Some(spell_id);
-    }
-
-    /// `slot` in the slot over `save` in the save, as a strike cast over a queued one leaves them.
-    #[cfg(test)]
-    pub(crate) fn hold(&mut self, slot: u32, save: u32) {
-        self.push(Some(save), Some(slot));
     }
 
     /// The push (`0x6e4adf`-`0x6e4af8`): the save takes the strike the slot `held`, and the slot

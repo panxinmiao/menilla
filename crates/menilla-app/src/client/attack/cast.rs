@@ -9,6 +9,7 @@ pub(crate) struct PrecastFacts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CastRead {
     Known(Option<PrecastFacts>),
+    #[cfg(test)]
     Unbound,
 }
 pub(crate) trait AttackCast {

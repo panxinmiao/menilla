@@ -114,7 +114,6 @@ impl SpellState {
             SessionEvent::SpellGo {
                 caster,
                 spell_id,
-                target,
                 item_caster,
                 cast_flags,
                 unit_caster,
@@ -129,7 +128,6 @@ impl SpellState {
                 self.emit(SpellEffect::Go {
                     caster: *caster,
                     spell_id: *spell_id,
-                    target: *target,
                 });
                 // The source counts and sends a profession recast after the go's visual
                 // legs but before the go installs its cooldowns (0x6e81e7).

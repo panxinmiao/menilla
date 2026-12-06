@@ -110,7 +110,6 @@ impl Realm {
             frames: 0,
             headless_cover_acks: 0,
             battleground_fixture_acks: (character.guid == identity.battleground.guid).then_some(0),
-            known_quest_purchase_debts: 0,
         };
         let roster = inner.wait("real authentication and character roster", 45, |h| {
             if h.session.state != ClientState::CharSelect {

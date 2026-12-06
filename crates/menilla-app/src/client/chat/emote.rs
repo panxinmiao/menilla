@@ -20,6 +20,16 @@ use super::{
 };
 
 impl ClientHost {
+    /// The NPC interaction uses slot 0 of Emotes.dbc's client-local gestures (0x60bb30).
+    pub(in crate::client) fn npc_talk_gesture(&self, guid: u64) {
+        let Some(catalog) = &self.catalogs.emote_sounds else {
+            return;
+        };
+        if let Some(emote) = catalog.gesture(0) {
+            receive_animation(Some(catalog), &mut self.shared.borrow_mut(), guid, emote);
+        }
+    }
+
     pub(in crate::client) fn emote_here(&mut self, script: &mut UiScript, request: &EmoteRequest) {
         let Some(catalog) = &self.catalogs.emote_sounds else {
             return;

@@ -191,22 +191,6 @@ impl RollCatalogs<'_> {
             ],
         )
     }
-    pub(crate) fn lines(&self, id: u32) -> Vec<benilla_ui::script::EnchantView> {
-        let Some(row) = self.props.and_then(|p| p.get(id as i32)) else {
-            return Vec::new();
-        };
-        enchant_lines_quiet(
-            row.enchants.iter().enumerate().map(|(i, &id)| {
-                (
-                    benilla_formats::RANDOM_PROPERTY_FIRST_SLOT + i as u8,
-                    id as i32,
-                    0,
-                    None,
-                )
-            }),
-            self.enchants,
-        )
-    }
 }
 
 /// Whole load-once random-property table, source `items::random_property_views`.

@@ -145,7 +145,6 @@ struct LiveHarness {
     frames: u64,
     headless_cover_acks: u64,
     battleground_fixture_acks: Option<u64>,
-    known_quest_purchase_debts: u64,
 }
 impl LiveHarness {
     fn tick(&mut self) -> Result<()> {
@@ -227,10 +226,6 @@ impl LiveHarness {
                     bail!("core service Lua call has no source owner")
                 }
                 HostAction::ClickBoundary(_) => bail!("core NPC click ended at an unbound seam"),
-                HostAction::Merchant(merchant_host::MerchantBoundary::Bought { .. }) => {
-                    // A distinct quest-log purchase-progress obligation is not a vendor send.
-                    self.known_quest_purchase_debts += 1;
-                }
                 _ => {}
             }
         }
@@ -382,7 +377,6 @@ impl LiveHarness {
         self.evidence["received_server_families"] = json!(self.host.received);
         self.evidence["frames"] = json!(self.frames);
         self.evidence["headless_no_cover_acknowledgements"] = json!(self.headless_cover_acks);
-        self.evidence["quest_purchase_progress_debts"] = json!(self.known_quest_purchase_debts);
         fs::write(
             &self.evidence_path,
             serde_json::to_vec_pretty(&self.evidence)?,
@@ -862,15 +856,13 @@ fn installed_live_local_service_workflow() {
         phase: "construct".into(),
         evidence: json!({"scope":"Real Menilla socket/stock Lua service workflow; no GPU/map-render/player acceptance", "passed":false,
             "headless":true,"injected_packets":false,"python_protocol_acceptance":false,"movement_quest_combat":false,
-            "account_or_password_recorded":false,"character_guid":expected_guid,"limitations":["No render/body/GPU host",
-                "Quest-log item-bought progress remains a distinct typed obligation"]}),
+            "account_or_password_recorded":false,"character_guid":expected_guid,"limitations":["No render/body/GPU host"]}),
         evidence_path: base.parent().unwrap().join("p8-live-service-evidence.json"),
         expected_guid,
         vendor,
         frames: 0,
         headless_cover_acks: 0,
         battleground_fixture_acks: None,
-        known_quest_purchase_debts: 0,
     };
     let result = workflow(&mut h, &character);
     if let Err(error) = &result {

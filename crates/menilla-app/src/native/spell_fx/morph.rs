@@ -29,7 +29,8 @@ impl MorphLatch {
     pub fn swapped(&mut self, owner: RenderOwner) {
         self.swaps.insert(owner);
     }
-    pub fn release(&mut self, guid: u64, allocation: Option<u64>) {
+    #[cfg(test)]
+    fn release(&mut self, guid: u64, allocation: Option<u64>) {
         let keep = |owner: &RenderOwner| {
             owner.guid != guid || allocation.is_some_and(|a| a != owner.allocation)
         };

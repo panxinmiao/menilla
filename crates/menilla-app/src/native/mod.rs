@@ -585,7 +585,6 @@ impl Client {
                 // Landing receipts were cut synchronously in world_loaded.
                 // This delayed FIFO may already have destination-world edges.
                 self.spell_consequences.world_cut(&mut self.audio);
-                self.session.clear_spell_body();
                 self.combat_fx.clear();
                 self.combat_text.clear_scene();
                 self.fx_waiting_for_world = true;
@@ -1000,6 +999,11 @@ impl Client {
                 HostAction::Attack(crate::client::AttackDebt::SheathMelee { unit }) => {
                     self.session.request_sheath(unit, 1);
                 }
+                HostAction::Unbound(..) => self.unbound_actions += 1,
+                HostAction::ClickBoundary(boundary) => {
+                    log::debug!("World click boundary: {boundary:?}");
+                    self.unbound_actions += 1;
+                }
                 _ => self.unbound_actions += 1,
             }
         }
@@ -1121,7 +1125,6 @@ impl Client {
                     self.clear_quest_markers(engine);
                     self.spell_fx.clear();
                     self.spell_consequences.clear(&mut self.audio);
-                    self.session.clear_spell_body();
                     self.combat_fx.clear();
                     self.combat_text.clear();
                     self.fx_waiting_for_world = false;
@@ -2261,6 +2264,7 @@ impl Client {
             "combat_fx":self.combat_fx.diagnostics(),"unbound_melee_floating":self.unbound_melee_floating,
             "combat_text":self.combat_text.diagnostics(),
             "collision":collision,
+            "retiring_motion":self.retiring_motions.diagnostics(),
             "errors":self.errors,"unbound_events":self.unbound_events,"unbound_arrivals":self.unbound_arrivals,
             "unbound_motion":self.unbound_motion,"unbound_names":self.unbound_names,"unbound_reputations":self.unbound_reputations,"unbound_group":self.unbound_group,"unbound_actions":self.unbound_actions,"unbound_departures":self.unbound_departures,
             "mover_settling":self.session.controller().borrow().settling(),"virtual_seconds":self.virtual_elapsed.as_secs_f64()})

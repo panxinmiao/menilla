@@ -13,48 +13,8 @@ pub(crate) struct TokenCaster<'a> {
     pub(crate) power_per_second: &'a dyn Fn(&benilla_formats::SpellDisplay) -> i32,
 }
 
-#[cfg(test)]
-impl TokenCaster<'static> {
-    /// No player: every level 0, no cost to read (`0x6e3233`), and the per-second cost at level 0.
-    const NONE: Self = Self {
-        level: &|_| 0,
-        power_cost: &|_| -1,
-        power_per_second: &|d| {
-            super::super::spells::power::per_second_cost(
-                d,
-                super::super::spells::SpellLevel::Known(0),
-            )
-        },
-    };
-}
-
-#[cfg(test)]
-/// A spell's `$`-substituted description, for item trigger and set-bonus lines. An empty one
-/// yields `None` and the caller drops the whole line, prefix included: the item builder
-/// (`0x52d8a0`) expands it (`0x5075f0`), tests the first byte (`0x52da29`) and on zero skips the
-/// trigger block (`0x52da31`), so an undescribed spell such as a key's `Opening` prints no line.
-fn spell_desc_text(
-    spells: Option<&super::super::actions::Spells>,
-    id: u32,
-    caster: TokenCaster,
-    home_area: Option<&str>,
-    // The active player's `UNIT_FIELD_BYTES_0` byte 2, the `$g`/`$G` branch's input (`0x508214`).
-    gender: &dyn Fn() -> u8,
-    mods: Option<&super::super::spells::SpellModifiers>,
-    // The VM's strings for the keyed `$d`/`$s` tokens.
-    global: &dyn Fn(&str) -> Option<String>,
-) -> Option<String> {
-    let parts = spell_desc_parts(spells, id, caster, home_area, gender, mods)?;
-    Some(benilla_formats::resolve_parts(
-        &parts,
-        global,
-        &token_printf,
-    ))
-    .filter(|t| !t.is_empty())
-}
-
-/// [`spell_desc_text`]'s expansion with each template a token names left to be read where the
-/// line shows; `None` for no description.
+/// Expand an item's spell description into parts. Read keyed templates when the line is shown.
+/// Return `None` when the spell has no description (0x52da29).
 pub(crate) fn spell_desc_parts(
     spells: Option<&super::super::actions::Spells>,
     id: u32,
@@ -144,12 +104,6 @@ fn description_parts(
         printf: &token_printf,
     };
     Some(benilla_formats::substitute_parts(text, d, &ctx, at))
-}
-
-/// The active player's `UNIT_FIELD_BYTES_0` byte 2, which `$g`/`$G` branch on (`0x508214`) and
-/// the standing label genders by (`0x612bf0`); 0 with no player.
-fn gender(me: Option<&benilla_protocol::ObjectFields>) -> u8 {
-    me.and_then(|s| s.unit_gender()).unwrap_or(0)
 }
 
 /// The static tables a template view names its ids through, all loaded at startup.

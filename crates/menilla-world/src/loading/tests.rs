@@ -911,7 +911,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
         eligible
             .iter()
             .flat_map(|r| &r.parts)
-            .map(|part| (part.node, scene.node(part.node).unwrap().visible))
+            .map(|part| (part.draw.node, scene.node(part.draw.node).unwrap().visible))
             .collect()
     };
     for &(leaf, _) in &prewarm_leaves {
@@ -1027,8 +1027,9 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
             .flat_map(|region| &region.parts)
             .filter(|part| part.state.drawn)
             .map(|part| {
-                assert!(scene.mesh(part.node).is_some());
-                (part.node, scene.node(part.node).unwrap().visible)
+                let node = part.draw.node;
+                assert!(scene.mesh(node).is_some());
+                (node, scene.node(node).unwrap().visible)
             })
             .collect()
     };
@@ -2766,9 +2767,10 @@ fn assert_outdoor_gx_replacement(
     let mut drawn = std::collections::HashSet::new();
     for (_, parts) in &regions {
         for part in parts.iter().filter(|part| part.state.drawn) {
-            assert!(opaque_region_leaves.contains(&part.node), "claimed a hidden, feathered or non-regional leaf");
-            assert!(drawn.insert(part.node), "two map regions claimed one leaf");
-            let material = engine.assets.materials.get(scene.mesh(part.node).unwrap().material).unwrap();
+            let node = part.draw.node;
+            assert!(opaque_region_leaves.contains(&node), "claimed a hidden, feathered or non-regional leaf");
+            assert!(drawn.insert(node), "two map regions claimed one leaf");
+            let material = engine.assets.materials.get(scene.mesh(node).unwrap().material).unwrap();
             let ordinary = material.as_custom::<WowSurfaceMaterial>().unwrap().uniforms();
             let selector = match part.item.shade {
                 Shade::Matte => ShadeSelector::Matte,
@@ -2784,7 +2786,7 @@ fn assert_outdoor_gx_replacement(
     let boulder = &view.models[r"world\azeroth\burningsteppes\passivedoodads\rocks\burningsteppesboulders06.mdx"].model;
     let leaf = witness_parts.iter()
         .filter(|part| part.state.drawn && boulder.source_batches().any(|batch| std::ptr::eq(batch, part.item.geometry.as_ref())))
-        .map(|part| part.node).min().expect("visible boulder that lost its depth draw after a material write");
+        .map(|part| part.draw.node).min().expect("visible boulder that lost its depth draw after a material write");
     let material = engine.assets.materials.get(scene.mesh(leaf).unwrap().material).unwrap();
     let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
     let original = surface.highlight();
@@ -2793,7 +2795,7 @@ fn assert_outdoor_gx_replacement(
         let updated = view.rooms.retained_outdoor(scene, &engine.assets, view.origin, &view.lights.bindings(), &frustum);
         let (_, parts) = updated.iter().find(|(cell, _)| cell == witness_cell).unwrap();
         assert!(Arc::ptr_eq(witness_parts.shared(), parts.shared()));
-        assert_eq!(parts.iter().find(|part| part.node == leaf).unwrap().state.drawn, expected,
+        assert_eq!(parts.iter().find(|part| part.draw.node == leaf).unwrap().state.drawn, expected,
             "ordinary highlight must revoke and restore this leaf's GX draw");
     }
     view.static_world.set_outdoor_enabled(true);

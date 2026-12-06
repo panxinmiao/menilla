@@ -669,6 +669,7 @@ pub fn park_mover(sender: &Sender<ClientCommand>, state: &mut WireState, pose: W
 
 /// The rider's deck-local tail. `local_pos` is already in WoW axes; a pure
 /// coordinate rotation belongs to the controller at the canonical-pose boundary.
+#[cfg(test)]
 pub fn transport_pose(guid: u64, local_pos: [f32; 3], yaw: f32, boat_yaw: f32) -> TransportPose {
     TransportPose {
         guid,

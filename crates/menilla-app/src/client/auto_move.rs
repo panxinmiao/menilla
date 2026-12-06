@@ -111,15 +111,38 @@ impl ClientHost {
         Ok(Some((ObjectRef::of(guid, target), name)))
     }
 
+    fn stop_auto_move(&self) -> bool {
+        self.shared.borrow().controller.borrow_mut().cancel_auto_move()
+    }
+
     pub(super) fn stop_auto_move_here(&mut self, script: &mut UiScript) {
-        let ended_follow = self
-            .shared
-            .borrow()
-            .controller
-            .borrow_mut()
-            .cancel_auto_move();
-        if ended_follow {
+        if self.stop_auto_move() {
             self.signal_follow_end(script);
+        }
+    }
+
+    pub(super) fn stop_mover_auto_move_here(
+        &mut self,
+        script: Option<&mut UiScript>,
+        guid: u64,
+        input_tick: bool,
+    ) {
+        let stop = {
+            let shared = self.shared.borrow();
+            let objects = &shared.objects;
+            objects.mover() == Some(guid)
+                && (!input_tick
+                    || objects.object(guid).is_some_and(|record| {
+                        shared
+                            .controller
+                            .borrow()
+                            .input_tick_tears_down(&record.fields, shared.far_sight.on())
+                    }))
+        };
+        if stop && self.stop_auto_move() {
+            if let Some(script) = script {
+                self.signal_follow_end(script);
+            }
         }
     }
 

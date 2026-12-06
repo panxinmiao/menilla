@@ -84,12 +84,6 @@ impl GameTime {
         self.time
     }
 
-    /// The rate in game minutes per real second.
-    #[cfg(test)]
-    pub(crate) fn scale(&self) -> f32 {
-        self.scale
-    }
-
     /// The minutes still to skip.
     #[cfg(test)]
     pub(crate) fn skip(&self) -> u32 {

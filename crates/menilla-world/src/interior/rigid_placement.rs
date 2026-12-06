@@ -294,7 +294,6 @@ pub(super) fn outdoor_gx_source(
         return None;
     }
     Some(RetainedDrawPart {
-        node: part.node,
         draw: myth::renderer::OpaqueDrawIdentity {
             node: part.node,
             geometry: part.geometry,

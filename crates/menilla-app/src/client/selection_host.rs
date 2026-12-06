@@ -16,12 +16,6 @@ use benilla_ui::script::{
 };
 use std::{cell::RefCell, collections::VecDeque, time::Instant};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SelectionBoundary {
-    LootClose { outgoing: u64 },
-    DiedBeforeSelection { guid: u64 },
-}
-
 pub(super) enum Report {
     Selected(ObjectRef, u64),
     Attack(AttackDebt),

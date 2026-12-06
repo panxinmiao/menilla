@@ -1,6 +1,6 @@
 //! Native placement of the pinned reputation handler's synchronous and lane debts.
 use super::{
-    host::SharedState, HostAction, NativeSession, ReputationDebt, SessionFrame, WorldHost,
+    host::SharedState, NativeSession, ReputationDebt, SessionFrame, WorldHost,
 };
 use benilla_ui::script::{CallTail, ReputationCall, ScriptValue};
 use std::{cell::RefCell, rc::Rc};
@@ -139,11 +139,9 @@ impl NativeSession {
                     match notice {
                         ReputationNotice::Faction => script.fire_event("UPDATE_FACTION", vec![]),
                         ReputationNotice::Reaction(guid) => {
-                            // The plate owner is still an explicit obligation, before the signal.
-                            self.shared
-                                .borrow_mut()
-                                .actions
-                                .push(HostAction::ReactionColour(guid));
+                            super::nameplate_facts::refresh_nameplate_colour_here(
+                                script, &self.shared, &self.catalogs, guid,
+                            );
                             for token in script.unit_tokens_of(guid) {
                                 script.fire_event("UNIT_FACTION", vec![ScriptValue::Str(token)]);
                             }

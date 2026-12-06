@@ -82,6 +82,7 @@ impl Reputations {
             .find(|&&(id, _)| id == faction)
             .map(|&(_, rank)| rank)
     }
+    #[cfg(test)]
     pub(crate) fn forced(&self) -> Vec<(u32, u32)> {
         self.forced
             .read()
@@ -97,11 +98,6 @@ impl Reputations {
         let mut store = Self::default();
         store.set_slots(&slots);
         store
-    }
-    #[cfg(test)]
-    pub(crate) fn empty() -> &'static Self {
-        static EMPTY: std::sync::LazyLock<Reputations> = std::sync::LazyLock::new(Default::default);
-        &EMPTY
     }
 }
 

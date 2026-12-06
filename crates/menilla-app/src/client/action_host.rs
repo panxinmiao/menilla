@@ -12,7 +12,7 @@ use super::{
         self,
         walk::{find_item, ItemSearch},
     },
-    host::{self, HostAction},
+    host,
     query_cache::Ask,
     selection::host::SelectionVm,
     spell_facts::ActualFacts,
@@ -637,13 +637,7 @@ impl ClientHost {
         }
     }
 
-    pub(super) fn apply_action_debts(&mut self, script: &mut UiScript, debts: Vec<ActionDebt>) {
-        self.action_debts(script, debts, false);
-    }
     pub(super) fn apply_action_debts_now(&mut self, script: &mut UiScript, debts: Vec<ActionDebt>) {
-        self.action_debts(script, debts, true);
-    }
-    fn action_debts(&mut self, script: &mut UiScript, debts: Vec<ActionDebt>, immediate: bool) {
         for debt in debts {
             match debt {
                 ActionDebt::Slot { action, word } => self.mirror_action(script, action, word, true),
@@ -658,12 +652,8 @@ impl ClientHost {
                 }
                 ActionDebt::Signal { event, args } => {
                     self.push_action_book(script);
-                    if immediate {
-                        script.fire_event(event, args);
-                        script.signal_point(self);
-                    } else {
-                        script.queue_event(event, args);
-                    }
+                    script.fire_event(event, args);
+                    script.signal_point(self);
                 }
                 ActionDebt::Line { key, arg } => {
                     let format = script
@@ -681,16 +671,8 @@ impl ClientHost {
                         .and_then(|t| t.get::<mlua::Function>("format"))
                         .and_then(|f| f.call::<String>((format, arg)));
                     if let Ok(text) = text {
-                        if immediate {
-                            super::chat::system_line(script, &self.shared, text);
-                            script.signal_point(self);
-                        } else {
-                            self.shared.borrow_mut().chat_logs.record_system_text(script, &text);
-                            script.queue_event(
-                                "CHAT_MSG_SYSTEM",
-                                benilla_ui::script::system_chat_args(text),
-                            );
-                        }
+                        super::chat::system_line(script, &self.shared, text);
+                        script.signal_point(self);
                     }
                 }
                 ActionDebt::Tutorial(id) => host::trigger_tutorial(script, &self.shared, id),
@@ -699,11 +681,6 @@ impl ClientHost {
                     .borrow_mut()
                     .errors
                     .push(format!("action: {name} send failed")),
-                ActionDebt::Unbound(boundary) => self
-                    .shared
-                    .borrow_mut()
-                    .actions
-                    .push(HostAction::ActionBoundary(boundary)),
             }
         }
     }

@@ -1,16 +1,17 @@
 //! Live V-plate descriptor and relation reads from pinned vplates/gate.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::{host::SharedState, names, query_cache::Ask, NativeSession};
+use super::{host::SharedState, names, query_cache::Ask, ClientCatalogs, NativeSession};
 use benilla_protocol::messages::ObjectType;
-use benilla_ui::script::RankTitle;
+use benilla_ui::script::{RankTitle, UiScript};
 use menilla_session::ClientCommand;
 use menilla_world::{
     effects::client::Owner,
     presentation::actors::{ClientProjection, ClientTargetRing},
     runtime::source_target_ring::{ring_variant, PlayerPath, SelectorInput},
-    ui::nameplates::{NameplateUnit, NameplateView},
+    ui::nameplates::{bar_colour, NameplateUnit, NameplateView},
 };
 use myth::math::Vec3;
+use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy)]
 pub(crate) struct FloatingNameOptions {
@@ -303,6 +304,25 @@ impl NativeSession {
             .collect();
         Some((view, units))
     }
+}
+
+pub(super) fn refresh_nameplate_colour_here(
+    script: &mut UiScript,
+    shared: &Rc<RefCell<SharedState>>,
+    catalogs: &ClientCatalogs,
+    guid: u64,
+) {
+    script.refresh_nameplate_colour_from(guid, || {
+        let shared = shared.borrow();
+        let relations = shared.relations(catalogs);
+        let me = relations.me()?;
+        let (unit, fields) = relations.unit_and_store(guid)?;
+        let reaction = relations.get().reaction(&unit, &me);
+        Some(bar_colour(
+            reaction,
+            fields.object_type() == Some(ObjectType::Player),
+        ))
+    });
 }
 
 #[cfg(test)]

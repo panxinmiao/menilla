@@ -870,6 +870,26 @@ impl NativeSession {
                 }
             }
         }
+        if let SessionEvent::AttackerState(hit) = event {
+            let landed = {
+                let state = self.shared.borrow();
+                let mut swing = *hit;
+                swing.mark_full_block(
+                    state.objects.object(swing.victim).is_some_and(|o| o.is_unit()),
+                );
+                state.objects.self_guid() == Some(swing.attacker) && swing.victim_state == 1
+            };
+            if let Some(ui) = self.world_ui.as_mut().filter(|_| landed) {
+                // The swing log's own tutorial step (0x629b1a), before emitting its feedback.
+                ui.script.hosted(&mut ui.host, |script| {
+                    crate::client::host::trigger_tutorial(
+                        script,
+                        &self.shared,
+                        crate::client::tutorial::id::SPELLS_AND_ABILITIES,
+                    );
+                });
+            }
+        }
         let emissions = self.capture_combat(|ctx| {
             if let SessionEvent::PeriodicAuraLog(log) = event {
                 return ctx.periodic_aura(log);

@@ -109,7 +109,7 @@ successive frames.
 
 `register_m2(chain, model)` reuses the published model's decoded skeleton/bounds
 and reads only the source light records. `point_lights`, `body_claim`,
-`entity_light`, and `effect_policies` expose the resulting shared state.
+`entity_light`, and per-root `effect_policy` expose the resulting shared state.
 
 `ground_query()` returns an immutable `SourceGroundQuery` snapshot. Its downward
 ray selects the nearest original terrain or WMO walking face within the actual

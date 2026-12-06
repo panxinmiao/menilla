@@ -227,6 +227,7 @@ impl Reader {
     /// Register between VARIABLES_LOADED and arm_player_login. A pending reader
     /// fires nothing and permits no writes. Re-registering a restored VM/character
     /// does not replay the burst; use `settled` for a newly settled section.
+    #[cfg(test)]
     pub fn register(
         &mut self,
         script: &mut UiScript,
@@ -269,6 +270,7 @@ impl Reader {
     }
     /// A section-7 settlement replays only the reader registered for this VM.
     /// The caller supplies its packet-place ordering, not a later frame batch.
+    #[cfg(test)]
     pub fn settled(
         &mut self,
         script: &mut UiScript,
@@ -424,6 +426,7 @@ impl Reader {
         self.last_change = Some(now);
     }
 
+    #[cfg(test)]
     pub fn is_pending(&self) -> bool {
         self.pending
     }
@@ -964,6 +967,17 @@ END
     }
 }
 impl ClientHost {
+    /// Route a preformatted line through the stock VM and its C-side chat log.
+    pub(super) fn fire_chat_text(&self, script: &mut UiScript, name: &'static str, text: String) {
+        let event = ChatEvent {
+            name,
+            text,
+            ..Default::default()
+        };
+        logging::record_event(script, &self.shared, &self.catalogs, &event);
+        event.fire(script);
+    }
+
     pub(super) fn fire_cast_failure_log(
         &self,
         script: &mut UiScript,
@@ -1741,6 +1755,13 @@ impl NativeSession {
                 within(Origin::Allowed("ui_chat::frames::route"), || {
                     for line in lines {
                         logging::record_event(script, &self.shared, &self.catalogs, &line);
+                        if line.name == "CHAT_MSG_WHISPER" {
+                            super::host::trigger_tutorial(
+                                script,
+                                &self.shared,
+                                super::tutorial::id::REPLYING_TO_TELLS,
+                            );
+                        }
                         line.fire(script);
                     }
                 });

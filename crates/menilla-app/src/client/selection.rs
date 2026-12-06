@@ -464,41 +464,6 @@ impl SelectDebt {
     pub(crate) fn owes_swings(&self) -> bool {
         !self.swings.is_empty()
     }
-
-    /// The debt of StartAttack's own select (`0x5eccaa`), then the rest of StartAttack at `guid`
-    /// past it (`0x5eccaf` on), after the select's signals and its re-swing.
-    pub(crate) fn then_tail(mut self, guid: u64) -> Self {
-        self.swings.push(DebtSwing::Tail { guid });
-        self
-    }
-
-    /// Pay all of it now, for an engine writer whose signals have no listeners to run first:
-    /// nothing ran since its commit, so a re-swing finds the guid it stored.
-    pub(crate) fn pay(self, selection: &mut Selection, seam: &mut dyn SelectionSeam) {
-        if let Some(send) = self.send {
-            send.pay(selection, seam);
-        }
-        if let Some(wire) = self.wire {
-            wire.send(seam);
-        }
-        if let Some(stop) = self.stop {
-            seam.stop_send(stop);
-            seam.stop_save();
-        }
-        for swing in self.swings {
-            match swing {
-                DebtSwing::Again(owed) => {
-                    if let Some(stop) = owed.pay(selection, seam, StartTarget::Unheld) {
-                        seam.stop_send(stop);
-                        seam.stop_save();
-                    }
-                }
-                DebtSwing::Tail { guid } => seam.start_tail(guid),
-                // The assist tail is a call's alone ([`SelectCommit::assist`]).
-                DebtSwing::Assist { .. } => {}
-            }
-        }
-    }
 }
 
 /// The canonical world and the exact relation/group/catalog audience at a call.
@@ -752,14 +717,6 @@ impl<'a, 'b> SelectCommit<'a, 'b> {
             }
         }
         SelectDebt::default()
-    }
-
-    /// Pay all of `debt` now, for a test's writer whose signals have no listeners to run first.
-    #[cfg(test)]
-    pub(crate) fn pay_now(&mut self, mut debt: SelectDebt) {
-        while debt != SelectDebt::default() {
-            debt = self.pay(debt);
-        }
     }
 
     fn pay_one(&mut self, swing: DebtSwing) {

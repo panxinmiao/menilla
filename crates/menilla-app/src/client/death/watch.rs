@@ -1,6 +1,7 @@
 use super::*;
 use crate::client::NativeSession;
 use benilla_protocol::messages::ObjectType;
+use crate::client::{combat_watch::VitalNotice, relation_host::FieldNotice, tutorial};
 use menilla_session::world::ObjectNotice;
 
 impl NativeSession {
@@ -32,12 +33,27 @@ impl NativeSession {
         let Some((old, new)) = notify.edge(index) else {
             return vec![];
         };
-        if (old ^ new) & 0x10 == 0 {
-            return vec![];
+        let mut placed = Vec::new();
+        let flipped = old ^ new;
+        if flipped & 0x10 != 0 {
+            placed.push((
+                (index, false),
+                FieldNotice::Death(Notice::GhostEdge(new & 0x10 != 0)),
+            ));
         }
-        vec![(
-            (190, false),
-            crate::client::relation_host::FieldNotice::Death(Notice::GhostEdge(new & 0x10 != 0)),
-        )]
+        // Resting follows the ghost arm of the same active-player watch (0x5eead0).
+        if flipped & 0x20 != 0 {
+            if new & 0x20 != 0 {
+                placed.push((
+                    (index, false),
+                    FieldNotice::Vital(VitalNotice::Tutorial(tutorial::id::RESTING)),
+                ));
+            }
+            placed.push((
+                (index, false),
+                FieldNotice::Vital(VitalNotice::Global("PLAYER_UPDATE_RESTING")),
+            ));
+        }
+        placed
     }
 }

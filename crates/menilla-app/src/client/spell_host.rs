@@ -893,6 +893,11 @@ impl ClientHost {
                 self.display_cast_text(script, key, template.replacen("%s", &arg, 1));
             }
             SpellEffect::Chain(id) => self.try_cast_here(script, id, false, true),
+            SpellEffect::RangedSheath { unit } => {
+                self.shared.borrow_mut().actions.push(HostAction::Combat(
+                    super::combat_presentation::PresentationDebt::Sheath { unit, state: 2 },
+                ));
+            }
             SpellEffect::ProfessionOpen(id) => {
                 self.profession_opener(script, id);
             }
@@ -915,11 +920,12 @@ impl ClientHost {
                 .borrow_mut()
                 .errors
                 .push(format!("world command owner closed: {command}")),
-            effect => self
-                .shared
-                .borrow_mut()
-                .actions
-                .push(HostAction::Spell(effect)),
+            SpellEffect::PrecastEnd { .. } => {}
+            SpellEffect::PrecastStart { .. }
+            | SpellEffect::Go { .. }
+            | SpellEffect::AbortCasting { .. } => {
+                log::debug!("Spell presentation catalogs unavailable for {effect:?}");
+            }
         }
         script.signal_point(self);
     }

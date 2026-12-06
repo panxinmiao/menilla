@@ -124,12 +124,6 @@ impl SortStack {
         self.0[0] = moved;
     }
 
-    /// The first column on the chain and whether it is descending.
-    #[cfg(test)]
-    fn primary(&self) -> (SortField, bool) {
-        self.0[0]
-    }
-
     /// Order two rows. With `show_offline` off, offline sinks below online before any key
     /// (`0x4d0d60`-`0x4d0d8a`); then the first deciding key wins, in its own direction, not slot
     /// 0's (`0x4d0f36`).

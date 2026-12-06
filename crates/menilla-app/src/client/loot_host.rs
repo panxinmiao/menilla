@@ -58,13 +58,7 @@ impl ClientHost {
                 LootEffect::Error(key) => host::display_key(script, &self.shared, key),
                 LootEffect::Deselect(guid) => self.loot_deselect(script, guid),
                 LootEffect::Money(text) => {
-                    loot_chat(script, "CHAT_MSG_MONEY", text.clone());
-                    self.shared.borrow_mut().actions.push(HostAction::Loot(
-                        LootEffect::ChatFileTee {
-                            event: "CHAT_MSG_MONEY",
-                            text,
-                        },
-                    ));
+                    self.fire_chat_text(script, "CHAT_MSG_MONEY", text);
                 }
                 other => self
                     .shared
@@ -367,7 +361,7 @@ impl ClientHost {
             }
             SessionEvent::LootMoneyNotify { amount } => {
                 if let Some(line) = calls::share_line(script, *amount) {
-                    loot_chat(script, "CHAT_MSG_MONEY", line);
+                    self.fire_chat_text(script, "CHAT_MSG_MONEY", line);
                 }
             }
             SessionEvent::LootAllPassed(p) => self.with_loot(script, |s, _| {
@@ -564,7 +558,7 @@ impl ClientHost {
         });
         self.loot_drain_without_vm();
     }
-    fn loot_drain_without_vm(&mut self) {
+    pub(in crate::client) fn loot_drain_without_vm(&mut self) {
         // Source drop_loot_steps keeps pushes, but a release is not a UI signal
         // and sends even behind a push waiting for the next mounted VM.
         let mut s = self.shared.borrow_mut();
@@ -631,7 +625,9 @@ impl ClientHost {
                 this.with_loot(script, |s, script| {
                     fire_unlock(script, (g, live), &s.objects)
                 });
-                this.loot_point(script);
+                // Finish this signal before the outer drain advances to
+                // another lock change or crosses the packet's stamp.
+                script.signal_point(this);
             }),
             Step::Opened {
                 ended,
@@ -837,14 +833,7 @@ impl ClientHost {
             );
         }
         if let Some(text) = line {
-            loot_chat(script, "CHAT_MSG_LOOT", text.clone());
-            self.shared
-                .borrow_mut()
-                .actions
-                .push(HostAction::Loot(LootEffect::ChatFileTee {
-                    event: "CHAT_MSG_LOOT",
-                    text,
-                }));
+            self.fire_chat_text(script, "CHAT_MSG_LOOT", text);
         }
         for id in tutorials {
             host::trigger_tutorial(script, &self.shared, id);
@@ -877,24 +866,6 @@ fn exchange(s: &mut SharedState) -> bool {
     }
     true
 }
-pub(super) fn loot_chat(script: &mut UiScript, event: &str, text: String) {
-    script.fire_event(
-        event,
-        vec![
-            ScriptValue::Str(text),
-            ScriptValue::Str(String::new()),
-            ScriptValue::Str(String::new()),
-            ScriptValue::Str(String::new()),
-            ScriptValue::Str(String::new()),
-            ScriptValue::Str(String::new()),
-            ScriptValue::Int(0),
-            ScriptValue::Int(0),
-            ScriptValue::Str(String::new()),
-            ScriptValue::Int(0),
-        ],
-    );
-}
-
 fn resolve_roll_slot(loot: &mut LootState, target: u64, slot: u32) {
     if let Ok(slot) = u8::try_from(slot) {
         loot.roll_resolved(target, slot);

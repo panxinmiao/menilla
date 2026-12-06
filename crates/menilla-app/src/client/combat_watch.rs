@@ -24,7 +24,8 @@ pub(crate) enum VitalNotice {
     Global(&'static str),
     Player(&'static str),
     RestState(u8),
-    InputTick,
+    Tutorial(u32),
+    InputTick { guid: u64 },
     AutoMoveStop {
         guid: u64,
     },
@@ -124,7 +125,7 @@ pub(crate) fn notice(
         if let Some((old, new)) = block.edge(index) {
             let flipped = old ^ new;
             if flipped & 0x40000 != 0 {
-                push(46, false, VitalNotice::InputTick);
+                push(46, false, VitalNotice::InputTick { guid });
             }
             if flipped & 0x01c2_0000 != 0 {
                 push(46, false, VitalNotice::Usable);
@@ -142,6 +143,14 @@ pub(crate) fn notice(
                 );
             }
         }
+    }
+    if index == benilla_protocol::field::FIELD_UNIT_DYNAMIC_FLAGS
+        && block
+            .edge(index)
+            .is_some_and(|(old, new)| old & 1 == 0 && new & 1 != 0)
+    {
+        // The lootable edge is the first arm at this watch (0x600482).
+        push(index, false, VitalNotice::Tutorial(super::tutorial::id::LOOTING));
     }
     if index == 143
         && block

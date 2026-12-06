@@ -148,6 +148,16 @@ pub trait WorldHost {
     ) -> motion::control::ControlOutput {
         Default::default()
     }
+    /// Native input observes the resolved axes before movement is sent.
+    fn control_frame_with_input(
+        &mut self,
+        objects: &mut menilla_session::world::ObjectWorld,
+        commands: &crossbeam_channel::Sender<menilla_session::ClientCommand>,
+        far_sight: bool,
+        _on_axes: &mut dyn FnMut(bool, bool),
+    ) -> motion::control::ControlOutput {
+        self.control_frame(objects, commands, far_sight)
+    }
     /// The loaded world's real collision/liquid audience. Packet catch-up and
     /// the post-ingress frame ladder use the same owner and monotonic clock.
     fn motion_world(&self) -> Option<&dyn menilla_session::world::motion::MotionWorld> {

@@ -261,12 +261,6 @@ impl GroupState {
         }
     }
 
-    /// The record whose pet block names `guid` (`0x496420`); a pet is found only while its owner's
-    /// record reads online, party (`0x4e8860`) or raid (`0x4bb130`).
-    pub(crate) fn pet_record(&self, guid: u64) -> Option<&PartyMemberStatsInfo> {
-        pet_record_in(&self.stats, guid)
-    }
-
     /// `IsRaidMemberOrPet` (`0x491900`): a nonzero `guid` that is the active player's, `me`, its
     /// pet's, a party slot's or its pet's (`0x4e80a0`), or a raid row's or its pet's (`0x4bafd0`).
     /// The player is matched by guid before any object (`0x4e80b0`), its pet only while its object
@@ -292,6 +286,7 @@ impl GroupState {
     /// `partypetN`'s guid for the member `member` (`0x4e81d0`): `CHARM`, else `SUMMON`, off the
     /// member's descriptor while it is held (`0x4e8204`-`0x4e821a`), else the record's pet guid
     /// while the record reads online (`0x4e8227`-`0x4e8236`).
+    #[cfg(test)]
     pub(crate) fn party_pet_guid(&self, member: u64, live: Option<&ObjectFields>) -> Option<u64> {
         self.pet_guid_of(member, live, true)
     }
@@ -299,10 +294,12 @@ impl GroupState {
     /// `raidpetN`'s guid for the raid member `member` (`0x491960`): `CHARM`, else `SUMMON`, off the
     /// member's descriptor while it is held (`0x491993`-`0x4919a9`), else the record's pet guid
     /// with no online test (`0x4919ae`), where `partypetN` has one.
+    #[cfg(test)]
     pub(crate) fn raid_pet_guid(&self, member: u64, live: Option<&ObjectFields>) -> Option<u64> {
         self.pet_guid_of(member, live, false)
     }
 
+    #[cfg(test)]
     fn pet_guid_of(
         &self,
         member: u64,
@@ -330,7 +327,7 @@ pub(crate) fn pet_guid_in(
     }
 }
 
-/// [`GroupState::pet_record`] over `stats`.
+/// The online member record whose pet block names this guid (`0x496420`).
 fn pet_record_in(
     stats: &HashMap<u64, PartyMemberStatsInfo>,
     guid: u64,

@@ -544,6 +544,25 @@ impl UiScript {
         });
     }
 
+    /// Refresh a bound plate using a colour resolved by the current packet's host.
+    /// The host is only asked when the unit already owns a plate.
+    pub fn refresh_nameplate_colour_from(
+        &mut self,
+        guid: u64,
+        colour: impl FnOnce() -> Option<[f32; 3]>,
+    ) {
+        if bound_slot(&self.model_ref(), guid).is_none() {
+            return;
+        }
+        let Some(colour) = colour() else {
+            return;
+        };
+        let mut model = self.model_mut();
+        if let Some(slot) = bound_slot(&model, guid) {
+            Plate::colour(&mut model, slot, colour);
+        }
+    }
+
     /// [`Self::refresh_nameplate_colour`] from a party slot writer, the reaction read with the
     /// slots `party` as they stood there: `AddPartyMember`'s on the member it seats (`0x4e83dd`)
     /// and `ClearParty`'s on each it empties, ahead of the slot's zeroing (`0x4e8568`, `0x4e858c`).

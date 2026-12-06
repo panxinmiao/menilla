@@ -20,6 +20,7 @@ impl NativeSession {
             .as_ref()
             .map(|ui| ui.script.unknown_object_text());
         let mut retiring_facts = Vec::new();
+        let mut closed_loot_source = false;
         let started = profile.as_ref().map(|_| std::time::Instant::now());
         let notices = {
             let mut shared = self.shared.borrow_mut();
@@ -32,6 +33,8 @@ impl NativeSession {
                 selection,
                 casting_items,
                 attack,
+                spell_state,
+                loot,
                 loot_latch,
                 gameobject_animations,
                 ..
@@ -46,7 +49,37 @@ impl NativeSession {
                         looting: loot::kneels(objects, loot_latch, guid),
                     },
                 ));
+                if loot.source() == Some(guid)
+                    && objects.object(guid).is_some_and(|r| r.fields.is_item())
+                {
+                    loot::end_loot_window_on_its_item(
+                        loot,
+                        loot_latch,
+                        commands,
+                        Some(casting_items),
+                    );
+                    closed_loot_source = true;
+                }
                 if let Some(n) = inventory::net::deactivate(objects, casting_items, guid) {
+                    // CGItem_C::Deactivate cancels only a cast whose pending
+                    // record names this item (0x5d86ab, 0x5d86c4). The cursor
+                    // clear and inventory watcher follow on the same lane.
+                    if spell_state.pending.record_item() == Some(guid) {
+                        spell_state.cancel_reaping(
+                            true,
+                            false,
+                            0x1c,
+                            self.catalogs.spells.as_ref().map(|spells| &spells.catalog),
+                            objects.active_player(),
+                            commands,
+                        );
+                        items.extend(spell_state.take_effects().into_iter().map(|(stamp, effect)| {
+                            (
+                                stamp,
+                                relation_host::PacketNotice::Combat(combat_lane::CombatNotice::Spell(effect)),
+                            )
+                        }));
+                    }
                     items.push((group::stamp(), relation_host::PacketNotice::Inventory(n)));
                 }
                 group_host::deactivate_member(
@@ -78,7 +111,7 @@ impl NativeSession {
                     .map(|guid| (guid, objects.object(guid).map(|o| &o.fields)));
                 let keeps = group.member_or_pet(guid, me, |g| objects.object(g).map(|o| &o.fields));
                 if selection.unit_released(guid, keeps) {
-                    releases.push((group::stamp(), guid, false));
+                    releases.push((group::stamp(), guid));
                 }
             };
             match change {
@@ -98,6 +131,9 @@ impl NativeSession {
         };
         if let (Some(profile), Some(start)) = (profile, started) {
             profile.record(pump_profile::Stage::ObjectApply, start);
+        }
+        if closed_loot_source && self.world_ui.is_none() {
+            ClientHost::new(self.shared.clone(), self.catalogs.clone()).loot_drain_without_vm();
         }
         let departing_motion = self.shared.borrow_mut().objects.take_deactivated_motion();
         for handoff in departing_motion {

@@ -181,21 +181,3 @@ pub(super) fn delta_line(
     let moved = rank != old_rank && flags & flag::HIDDEN == 0;
     (listed_now || moved).then_some((id, rank))
 }
-
-/// Source FACTION_STANDING_CHANGED template, resolved only by a real chat owner.
-pub(crate) fn standing_text(
-    strings: benilla_ui::strings::Strings<'_>,
-    rank: u8,
-    female: bool,
-    faction_name: &str,
-) -> Option<String> {
-    let label = benilla_ui::strings::standing_label(strings, u32::from(rank.min(7)), female);
-    let template = strings.global("FACTION_STANDING_CHANGED")?;
-    Some(benilla_ui::strings::fill(
-        &template,
-        &[
-            benilla_ui::strings::Arg::S(&label),
-            benilla_ui::strings::Arg::S(faction_name),
-        ],
-    ))
-}

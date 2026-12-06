@@ -66,22 +66,6 @@ pub(crate) struct LootSteps<'a> {
     pub effects: &'a mut Vec<LootEffect>,
 }
 impl LootSteps<'_> {
-    /// A probe line's stand state change's loot close, `0x48f200(1, 1, 0)` at `0x5f07d5`, with
-    /// nobody to signal between its steps: the movement start's close ([`super::MoveStartClose`]),
-    /// its release sent now; nothing with no loot target latched ([`super::loot_target_held`]).
-    pub(crate) fn close_for_stand(&mut self) {
-        if !super::loot_target_held(&self.latch) {
-            return;
-        }
-        let closed = super::close_on_move_start(
-            &mut self.loot,
-            &mut self.latch,
-            &self.net,
-            Some(&self.items),
-        );
-        self.after_close(closed);
-    }
-
     /// A stand state change's loot close inside its call, `0x48f200(1, 1, 0)` at `0x5f07d5`: nothing
     /// with no loot target latched ([`super::loot_target_held`]); what `dl` keeps stays
     /// ([`super::move_start_keeps`]), anything else closes as `CloseLoot` closes it, its release now

@@ -12,32 +12,23 @@ use super::{
 
 /// Work that requires the application's actual engine/subsystem owner.
 #[derive(Debug)]
-pub enum HostAction {
+pub(crate) enum HostAction {
     Cvar(CvarChanged),
     Glue(benilla_ui::script::GlueRequest),
-    Unbound(ScriptCall),
+    Unbound(#[cfg(test)] ScriptCall),
     Control(super::world::motion::control::ControlEffect),
     SoundCue(&'static str),
     SoundKit(u32),
     StopCinematic,
-    ReactionColour(u64),
     MessageSound(&'static benilla_ui::messages::MessageRecord),
     Attack(super::AttackDebt),
-    SelectionBoundary(super::SelectionBoundary),
     ClickBoundary(super::selection_click::ClickBoundary),
-    Spell(super::spells::SpellEffect),
     Aura(super::aura_host::AuraHostAction),
     Combat(super::combat_presentation::PresentationDebt),
     Loot(super::loot::LootEffect),
     Inventory(super::inventory_host::InventoryBoundary),
-    Merchant(super::merchant_host::MerchantBoundary),
     SelectGreeting(menilla_world::effects::client::RenderOwner),
     NpcVocal(super::npc_session::NpcVocal),
-    Interaction(super::interaction_host::InteractionBoundary),
-    Vital(super::combat_watch::VitalNotice),
-    AuraWatch(super::auras::AuraWatch),
-    ActionBoundary(super::actions::ActionBoundary),
-    CombatLog(benilla_protocol::SessionEvent),
 }
 
 pub(super) struct SharedState {
@@ -120,7 +111,6 @@ pub(super) struct SharedState {
     pub caster_outdoors: Option<bool>,
     pub bar_unit_outdoors: Option<(u64, bool)>,
     pub combat_presentation: super::combat_presentation::CombatPresentation,
-    pub spell_body: super::spell_fx_body::SpellBodyState,
     pub selection: super::selection::Selection,
     pub attack: super::attack::AttackState,
     pub sheaths: super::sheath::Sheaths,
@@ -719,7 +709,7 @@ impl CallHost for ClientHost {
         self.shared
             .borrow_mut()
             .actions
-            .push(HostAction::Unbound(call));
+            .push(HostAction::Unbound(#[cfg(test)] call));
         script.raise_in_call("This action is unavailable in the current client.");
         None
     }

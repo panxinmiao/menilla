@@ -58,7 +58,6 @@ impl NameSearch {
 pub(crate) struct NamePick {
     pub(crate) object: Option<ObjectRef>,
     pub(crate) guid: u64,
-    pub(crate) name: String,
 }
 /// A lookup uses cached names only, the same held and roster passes as source.
 pub(crate) fn resolve(
@@ -108,7 +107,6 @@ pub(crate) fn resolve(
     Some(NamePick {
         object: pick.object,
         guid: pick.guid,
-        name: pick.name.to_string(),
     })
 }
 /// The held object pass shared by native target commands and Lua's by-name bindings.

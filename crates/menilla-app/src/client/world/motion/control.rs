@@ -124,6 +124,8 @@ pub struct ControlOutput {
     pub effects: Vec<ControlEffect>,
     /// Source body_pose's per-landing report, before its effect readers run.
     pub hard_landings: Vec<(u64, f32)>,
+    /// The local player's settled swimming sample, when a live control step ran.
+    pub swimming: Option<bool>,
     pub look: LookEdges,
     pub handled: bool,
     pub committed: bool,
@@ -235,6 +237,16 @@ impl SelfController {
             self.inputs.autorun = false;
         }
         mode.is_some_and(|mode| mode.follow())
+    }
+
+    pub(in crate::client) fn input_tick_tears_down(
+        &self,
+        fields: &benilla_protocol::ObjectFields,
+        far_sight: bool,
+    ) -> bool {
+        fields.unit_is_dead()
+            || (self.foreign.is_none() && far_sight)
+            || (self.mover.modes.rooted && fields.unit_flags() & 0x40000 != 0)
     }
 
     fn finish_auto_move(&mut self, effects: &mut Vec<ControlEffect>) {
@@ -1214,7 +1226,17 @@ impl SelfController {
         far_sight: bool,
         load: Option<WorldLoadFacts>,
     ) -> ControlOutput {
-        self.frame_with_deck_contacts(objects, world, sender, clock, mouse, far_sight, load, None)
+        self.frame_with_deck_contacts(
+            objects,
+            world,
+            sender,
+            clock,
+            mouse,
+            far_sight,
+            load,
+            None,
+            &mut |_, _| {},
+        )
     }
 
     pub(crate) fn frame_with_deck_contacts(
@@ -1227,6 +1249,7 @@ impl SelfController {
         far_sight: bool,
         load: Option<WorldLoadFacts>,
         deck_contacts: Option<&dyn DeckContacts>,
+        on_axes: &mut dyn FnMut(bool, bool),
     ) -> ControlOutput {
         let mut out = ControlOutput {
             handled: true,
@@ -1795,6 +1818,7 @@ impl SelfController {
             self.auto_forward = false;
         }
         let (mut bits, forward, side) = self.commands(may_translate, may_turn);
+        on_axes(forward != 0 || side != 0, rmb);
         let turn_rate = if speeds.turn_rate > 0. {
             speeds.turn_rate
         } else {
@@ -1863,6 +1887,9 @@ impl SelfController {
         let breach = swimming && ((want_jump && !self.mover.modes.hover) || wire_jump);
         let swimming = swimming && !breach && knock.is_none();
         self.mover.swimming = swimming;
+        if objects.active_player() == Some(guid) {
+            out.swimming = Some(swimming);
+        }
         let pitch_before = self.swim.pitch_keys;
         swim::pitch_emitter(
             &mut self.swim,

@@ -297,11 +297,6 @@ impl<K: Copy + Eq + Hash + Default, V> QueryCache<K, V> {
     pub(crate) fn len(&self) -> usize {
         self.answered.len()
     }
-
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.answered.is_empty()
-    }
 }
 
 #[cfg(test)]

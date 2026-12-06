@@ -147,7 +147,7 @@ impl LiveRealm {
         let before_walk = self.position(guid).context("missing door-side pose")?;
         let before_trigger = count_live_sends(opcode::CMSG_AREATRIGGER);
         self.walk("MOVEBACKWARD", HeldInput::MoveBackward, true)?;
-        let approached = self.wait("gnomeregan_walk_into_trigger", 12, |this| {
+        let approached = self.wait("gnomeregan_walk_into_trigger", 12, |_| {
             Ok(count_live_sends(opcode::CMSG_AREATRIGGER) > before_trigger)
         });
         if self.client.session.world_ui.is_some() {

@@ -60,6 +60,32 @@ fn drive(s: &mut UiScript, states: &[PlateState]) {
     s.resolve();
 }
 
+#[test]
+fn bound_plate_colour_refresh_is_immediate_and_survives_frame_sync() {
+    let mut s = vm();
+    let wolf = plate("Wolf", 30.0, 40.0);
+    let assert_colour = |s: &UiScript, expected: [f32; 3]| {
+        let (red, green, blue) = s.eval::<(f32, f32, f32)>(
+            "local plate = WorldFrame:GetChildren(); local bar = plate:GetChildren(); return bar:GetStatusBarColor()",
+        )
+        .unwrap();
+        let actual = [red, green, blue];
+        assert!(
+            actual.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-5),
+            "expected {expected:?}, got {actual:?}",
+        );
+    };
+    drive(&mut s, std::slice::from_ref(&wolf));
+    assert_colour(&s, [1., 0., 0.]);
+
+    s.refresh_nameplate_colour_from(wolf.key + 1, || panic!("an unbound unit has no plate"));
+    s.refresh_nameplate_colour_from(wolf.key, || Some([0., 1., 0.]));
+    assert_colour(&s, [0., 1., 0.]);
+
+    drive(&mut s, std::slice::from_ref(&wolf));
+    assert_colour(&s, [0., 1., 0.]);
+}
+
 /// pfUI and ShaguTweaks walk only the children past a count they never reset, so the list must not
 /// shrink or reorder: a retired plate keeps its slot.
 #[test]

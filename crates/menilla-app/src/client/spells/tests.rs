@@ -155,6 +155,45 @@ fn an_instant_sends_past_the_arm_and_only_then_arms_its_gcd() {
         .iter()
         .any(|(_, e)| matches!(e, SpellEffect::Bar(CastBarEdge::Stop))));
 }
+
+#[test]
+fn a_ranged_cast_requests_the_players_sheath_after_the_send() {
+    let mut world = world();
+    let entry = benilla_protocol::field::FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR + 2 + 12 * 17;
+    world
+        .apply(&super::super::inventory_integration_tests::values(42, &[(entry, 2504)]))
+        .unwrap();
+    world.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+    assert_eq!(world.object(42).unwrap().fields.player_visible_item_entry(17), Some(2504));
+    let mut spells = spells();
+    spells.catalog = SpellCatalog::from_displays(HashMap::from([(
+        1000,
+        SpellDisplay {
+            id: 1000,
+            attributes: 0x2,
+            ..Default::default()
+        },
+    )]));
+    let ctx = context(&world, &spells);
+    let mut state = SpellState::default();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let mut stage = state.start_attempt(1000, false, &ctx, &tx, Instant::now());
+    while let Some(current) = stage {
+        if matches!(current, ladder::CastStage::Sent { .. }) {
+            assert!(matches!(rx.try_recv(), Ok(ClientCommand::CastSpell { spell_id: 1000, .. })));
+            assert!(!state.take_effects().iter().any(|(_, effect)| {
+                matches!(effect, SpellEffect::RangedSheath { .. })
+            }));
+            state.resume(current, &ctx, &tx);
+            assert!(state.take_effects().iter().any(|(_, effect)| {
+                matches!(effect, SpellEffect::RangedSheath { unit: 42 })
+            }));
+            return;
+        }
+        stage = state.resume(current, &ctx, &tx);
+    }
+    panic!("the ranged spell failed before sending");
+}
 #[test]
 fn a_listener_cancel_before_send_clears_the_record_without_a_cast_or_gcd() {
     let world = world();

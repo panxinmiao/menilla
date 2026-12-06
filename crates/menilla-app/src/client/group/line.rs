@@ -35,34 +35,8 @@ impl GroupLine {
         Self::args(key, vec![GroupArg::S(s.into())])
     }
 
-    /// Several strings in push order, the `_SS`/`_SSS` family.
-    pub(crate) fn strings(key: &'static str, args: &[&str]) -> Self {
-        Self::args(
-            key,
-            args.iter().map(|s| GroupArg::S((*s).to_string())).collect(),
-        )
-    }
-
     /// A mixed list, for a template whose specifiers are not all `%s`.
     pub(crate) fn args(key: &'static str, args: Vec<GroupArg>) -> Self {
         Self { key, args }
-    }
-
-    /// The first string argument.
-    #[cfg(test)]
-    pub(crate) fn arg_s(&self) -> Option<&str> {
-        self.args.iter().find_map(|a| match a {
-            GroupArg::S(s) => Some(s.as_str()),
-            GroupArg::D(_) | GroupArg::Global(_) | GroupArg::UnknownObject => None,
-        })
-    }
-
-    /// The first integer argument.
-    #[cfg(test)]
-    pub(crate) fn arg_d(&self) -> Option<i64> {
-        self.args.iter().find_map(|a| match a {
-            GroupArg::D(d) => Some(*d),
-            GroupArg::S(_) | GroupArg::Global(_) | GroupArg::UnknownObject => None,
-        })
     }
 }

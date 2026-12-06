@@ -213,11 +213,6 @@ pub enum AttackDebt {
     Error(&'static str),
     /// The source chat/combat lane fires PLAYER_ENTER/LEAVE_COMBAT here.
     CombatEdge(bool),
-    /// LootState/Items close owner is absent: do not invent its source GUID or
-    /// send a guessed LootRelease. Selection must retain this unresolved leg.
-    LootCloseUnbound {
-        outgoing: u64,
-    },
     SendFailed(&'static str),
 }
 
@@ -248,9 +243,6 @@ impl StartGate {
     pub(crate) fn refuses(self) -> bool {
         self.pacified || self.control_lost
     }
-    pub(crate) fn has_control(self) -> bool {
-        !self.control_lost
-    }
 }
 
 /// Construct only for a single synchronous selection step. emit queues typed
@@ -274,15 +266,14 @@ impl AttackSeam<'_> {
             .and_then(|guid| self.objects.object(guid))
             .map(|record| &record.fields)
     }
+    #[cfg(test)]
     pub(crate) fn player_is_charmed(&self) -> bool {
         self.own().is_some_and(|f| f.unit_charmed_by().is_some())
-    }
-    pub(crate) fn close_loot_on(&mut self, outgoing: u64) {
-        (self.emit)(AttackDebt::LootCloseUnbound { outgoing });
     }
     pub(crate) fn start_gate(&self) -> StartGate {
         StartGate::of(self.own(), self.objects.control_lost)
     }
+    #[cfg(test)]
     pub(crate) fn engaged(&self) -> bool {
         self.me().is_some_and(|me| self.state.engaged(me))
     }
@@ -297,11 +288,12 @@ impl AttackSeam<'_> {
             operation,
         });
     }
-    fn precast(&mut self, unit: u64, operation: CastOperation) -> Option<Option<PrecastFacts>> {
+    fn precast(&mut self, unit: u64, _operation: CastOperation) -> Option<Option<PrecastFacts>> {
         match self.casts.precast(unit) {
             CastRead::Known(value) => Some(value),
+            #[cfg(test)]
             CastRead::Unbound => {
-                self.missing(unit, operation);
+                self.missing(unit, _operation);
                 None
             }
         }

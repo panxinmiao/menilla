@@ -5,7 +5,7 @@
 
 use super::{
     merchant, relation_host, AttackDebt, ClientHost, ClientState, GroupEffect, HostAction,
-    NativeSession, SelectionBoundary, SessionFrame, WorldHost,
+    NativeSession, SessionFrame, WorldHost,
 };
 use benilla_ui::script::{
     origin::{within, Origin},
@@ -239,7 +239,7 @@ impl NativeSession {
         ordered.extend(
             std::mem::take(&mut self.selection_releases)
                 .into_iter()
-                .map(|(at, guid, died)| (at, N::Selection { guid, died })),
+                .map(|(at, guid)| (at, N::Selection { guid })),
         );
         ordered.extend(
             std::mem::take(&mut self.name_lane)
@@ -528,22 +528,9 @@ impl NativeSession {
                             self.deliver_group_debt(debt, bindings, output);
                         }
                     }
-                    N::Selection { guid, died } => {
-                        if died {
-                            let mut shared = self.shared.borrow_mut();
-                            shared.attack.died(guid);
-                            shared.actions.push(HostAction::SelectionBoundary(
-                                SelectionBoundary::DiedBeforeSelection { guid },
-                            ));
-                        }
+                    N::Selection { guid } => {
                         if let Some(ui) = &mut self.world_ui {
-                            ui.script.host_out(|script| {
-                                if died {
-                                    ui.host.died_selection(script, guid)
-                                } else {
-                                    ui.host.teardown_selection(script, guid)
-                                }
-                            });
+                            ui.script.host_out(|script| ui.host.teardown_selection(script, guid));
                         }
                     }
                     N::Field(n) => self.deliver_field_notice(n, bindings, output),

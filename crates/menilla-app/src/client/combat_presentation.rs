@@ -1,6 +1,10 @@
 //! Source packet/cast animation presentation, separate from spell/attack state.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::{actions::Spells, names::NameCache, spells::SpellEffect};
+use super::{
+    actions::Spells,
+    names::{NameCache, type_flags::DO_NOT_PLAY_WOUND_ANIM},
+    spells::SpellEffect,
+};
 use benilla_formats::{SpellVisualCatalog, VisualKit, VisualStages};
 use benilla_protocol::{messages::AttackerState, SessionEvent};
 use menilla_assets::source_creature_animation::{Request, WoundEdge, WoundRequest};
@@ -67,7 +71,6 @@ pub(crate) enum PresentationDebt {
         at: u64,
         spell_id: u32,
         kit_id: u32,
-        kit: VisualKit,
         stage: KitStage,
         persistent: bool,
     },
@@ -119,11 +122,6 @@ pub(crate) enum PresentationDebt {
     /// Original targets/misses/ammo/location are retained for the actual FX
     /// owner; this module never launches a projectile or impact on a timer.
     SpellGoFx(Box<super::spell_fx_receipts::GoReceipt>),
-    ReleaseFx {
-        unit: u64,
-        allocation: Option<u64>,
-        at: u64,
-    },
     RebuildFx {
         unit: u64,
         allocation: u64,
@@ -142,6 +140,7 @@ pub(crate) enum PresentationDebt {
         unit: u64,
         allocation: u64,
         spell_id: u32,
+        #[cfg(test)]
         at: u64,
     },
 }
@@ -521,7 +520,6 @@ impl CombatPresentation {
             at: super::group::stamp(),
             spell_id: id,
             kit_id,
-            kit,
             stage,
             persistent: stage != KitStage::Cast,
         });
@@ -856,7 +854,7 @@ impl CombatPresentation {
             .object(guid)
             .and_then(|r| r.fields.object_entry())
             .and_then(|entry| names.creature_record(entry))
-            .is_some_and(|row| row.type_flags & 8 != 0);
+            .is_some_and(|row| row.type_flags & DO_NOT_PLAY_WOUND_ANIM != 0);
         let mut requests = std::mem::take(&mut state.prior_requests);
         requests.append(&mut state.requests);
         for request in &mut requests {
@@ -1352,7 +1350,6 @@ mod tests {
         assert!(!p.spell_effect(
             &SpellEffect::PrecastEnd {
                 unit: ATTACKER,
-                spell_id: 100,
                 tail: false,
             },
             &o,
@@ -1365,7 +1362,6 @@ mod tests {
             &SpellEffect::Go {
                 caster: ATTACKER,
                 spell_id: 200,
-                target: Some(VICTIM),
             },
             &o,
             Some(&s),
@@ -1395,7 +1391,6 @@ mod tests {
             &SpellEffect::Go {
                 caster: ATTACKER,
                 spell_id: 100,
-                target: None,
             },
             &o,
             Some(&s),
@@ -1444,7 +1439,6 @@ mod tests {
             &SpellEffect::Go {
                 caster: ATTACKER,
                 spell_id: 300,
-                target: None,
             },
             &o,
             Some(&s),

@@ -106,7 +106,6 @@ pub(crate) enum CastStage {
     Refused {
         spell_id: u32,
         reason: u8,
-        arg: Option<u32>,
         reaches: bool,
         at_arm: bool,
     },
@@ -355,7 +354,6 @@ impl SpellState {
         CastStage::Refused {
             spell_id: id,
             reason,
-            arg,
             reaches: (ctx.report_reaches)(id, reason, arg),
             at_arm,
         }
@@ -832,8 +830,10 @@ impl SpellState {
                 if let Some(d) = ctx.def(spell_id) {
                     self.cooldowns
                         .start_gcd(spell_id, d, a.now, &self.modifiers);
-                    if d.ranged_attack() {
-                        self.emit(SpellEffect::Boundary("ranged sheath stance"));
+                    // Benilla cast_send at the successful player send tail
+                    // (0x6e5930): request the ranged stance without a ceremony.
+                    if let Some(unit) = ctx.caster.guid.filter(|_| d.ranged_attack()) {
+                        self.emit(SpellEffect::RangedSheath { unit });
                     }
                     if d.auto_repeat() {
                         self.auto_repeat.0 = Some(spell_id);
@@ -983,7 +983,6 @@ impl SpellState {
             CastStage::Refused {
                 spell_id,
                 reason,
-                arg: _,
                 reaches,
                 at_arm,
             } => {

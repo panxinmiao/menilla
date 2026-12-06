@@ -56,9 +56,9 @@ pub(crate) const GO_TYPE_TEXT: i32 = 9;
 /// MAILBOX(19) (`0x5f6840`) and type 28 (`0x5f6e30`) show Mail; no 1.12 data uses type 28.
 /// RITUAL(18) shows Mail here, where the reference gives it the base cursor: its own vtable
 /// `0x80bd10` keeps `0x5f3070`.
-const GO_TYPE_RITUAL: i32 = 18;
+pub(super) const GO_TYPE_RITUAL: i32 = 18;
 pub(crate) const GO_TYPE_MAILBOX: i32 = 19;
-const GO_TYPE_28: i32 = 28;
+pub(super) const GO_TYPE_28: i32 = 28;
 /// `GAMEOBJECT_TYPE_FISHINGNODE` (17), the bobber: its strategy (vtable `0x80bc80`) overrides only
 /// the highlightable slot.
 pub(crate) const GO_TYPE_FISHINGNODE: i32 = 17;

@@ -285,29 +285,6 @@ impl NativeSession {
             color,
         })
     }
-    pub(crate) fn missile_floating_text(
-        &self,
-        caster: Owner,
-        target: Owner,
-        spell: u32,
-        code: u8,
-    ) -> Option<CombatTextReceipt> {
-        let s = self.shared.borrow();
-        if owner(&s.objects, caster.guid) != Some(caster)
-            || owner(&s.objects, target.guid) != Some(target)
-        {
-            return None;
-        }
-        miss(
-            &s.objects,
-            caster.guid,
-            target.guid,
-            spell,
-            code,
-            self.catalogs.spells.as_ref(),
-            gates(&s.cvars),
-        )
-    }
     /// Source missile miss readers already captured actual Entity ownership.
     /// Their class is sampled from that Entity's retained ObjectStore, without
     /// doing a new GuidIndex lookup against a reactivated logical object.

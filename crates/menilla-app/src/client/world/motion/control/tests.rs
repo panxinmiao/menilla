@@ -281,6 +281,7 @@ fn real_ground_contact_boards_and_the_deck_volume_only_controls_grounded_departu
             false,
             Some(loaded()),
             Some(contacts),
+            &mut |_, _| {},
         );
     };
 

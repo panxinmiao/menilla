@@ -6,7 +6,7 @@ use anyhow::Result;
 use menilla_assets::source_attachments::{Endpoint, SourceEndpoints};
 use menilla_world::{
     WorldView,
-    effects::client::{Owner, RenderOwner},
+    effects::client::RenderOwner,
     presentation::combat_text::{Anchor, CombatText, DamageSource, Spawn},
     ui::{StockUi, UiHost},
 };
@@ -91,17 +91,6 @@ impl CombatTextBindings {
     }
     /// A real missile arrival, never its packet receipt or a timer guessed by
     /// the UI. The ordinary float pass runs later in this same rendered frame.
-    pub(super) fn miss(
-        &mut self,
-        session: &NativeSession,
-        caster: Owner,
-        target: Owner,
-        spell: u32,
-        code: u8,
-    ) {
-        self.pending
-            .extend(session.missile_floating_text(caster, target, spell, code));
-    }
     pub(super) fn miss_bound(
         &mut self,
         world: &WorldView,
@@ -295,6 +284,7 @@ impl CombatTextBindings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use menilla_world::effects::client::Owner;
     use menilla_world::presentation::combat_text::TextBody;
 
     #[test]

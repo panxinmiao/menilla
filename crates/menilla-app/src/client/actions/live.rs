@@ -181,6 +181,7 @@ fn pair(
     }
 }
 impl Actions {
+    #[cfg(test)]
     pub(crate) fn slot_written(
         &mut self,
         action: u32,
@@ -203,6 +204,7 @@ impl Actions {
     }
     /// Source 0x4b31c0: bar cache first, reactive list second, spell usable signal
     /// last. The cache-only 0x4e5c00 path never rechecks the reactive list.
+    #[cfg(test)]
     pub(crate) fn refresh_usable(
         &mut self,
         macros: Option<&HashMap<u32, MacroBinding>>,

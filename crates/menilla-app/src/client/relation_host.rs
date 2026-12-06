@@ -1,6 +1,6 @@
 //! Ordered field-notice delivery through the actual stock VM and source host.
 use super::{
-    relation_watch::RelationNotice, HostAction, NameDebt, NativeSession, SessionFrame, WorldHost,
+    relation_watch::RelationNotice, NameDebt, NativeSession, SessionFrame, WorldHost,
 };
 use benilla_ui::script::{
     origin::{self, Origin},
@@ -39,10 +39,7 @@ pub(super) enum PacketNotice {
     Field(FieldNotice),
     Reputation(super::reputation_host::ReputationNotice),
     Group(super::GroupDebt),
-    Selection {
-        guid: u64,
-        died: bool,
-    },
+    Selection { guid: u64 },
     Attack(super::AttackDebt),
     Combat(super::combat_lane::CombatNotice),
     Inventory(super::inventory::Notice),
@@ -219,16 +216,23 @@ impl NativeSession {
                 }
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.host_out(|s| ui.host.deliver_vital(s, n));
-                } else if let super::combat_watch::VitalNotice::Died { guid } = n {
-                    super::ClientHost::new(self.shared.clone(), self.catalogs.clone())
-                        .npc_died_without_vm(guid);
+                } else {
+                    use super::combat_watch::VitalNotice;
+                    let mut host = super::ClientHost::new(self.shared.clone(), self.catalogs.clone());
+                    match n {
+                        VitalNotice::Died { guid } => host.npc_died_without_vm(guid),
+                        VitalNotice::InputTick { guid } => host.stop_mover_auto_move_here(None, guid, true),
+                        VitalNotice::AutoMoveStop { guid } => host.stop_mover_auto_move_here(None, guid, false),
+                        _ => {}
+                    }
                 }
                 return;
             }
+            FieldNotice::Aura(super::auras::AuraNotice::Watch(watch)) => {
+                self.emit_aura_watch(&watch);
+                return;
+            }
             FieldNotice::Aura(n) => {
-                if let super::auras::AuraNotice::Watch(watch) = &n {
-                    self.emit_aura_watch(watch);
-                }
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.host_out(|s| ui.host.deliver_aura(s, n));
                 }
@@ -249,11 +253,15 @@ impl NativeSession {
                     self.walk_zone_channels();
                 }
             }
-            RelationNotice::Colour(guid) => self
-                .shared
-                .borrow_mut()
-                .actions
-                .push(HostAction::ReactionColour(guid)),
+            RelationNotice::Colour(guid) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.hosted(&mut ui.host, |s| {
+                        super::nameplate_facts::refresh_nameplate_colour_here(
+                            s, &self.shared, &self.catalogs, guid,
+                        );
+                    });
+                }
+            }
             RelationNotice::Gate(guid) => {
                 self.deliver_name_debt(NameDebt::PlateGate { guid }, bindings, output)
             }

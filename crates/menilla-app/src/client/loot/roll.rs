@@ -50,8 +50,8 @@ use benilla_ui::script::{live::LiveAsk, origin, LootRollCall, LootRollEntry, Loo
 use log::debug;
 
 use super::{
-    host::loot_chat, Ask, ClientCommand, InventoryWait, ItemDisplays, Items, LootConfig,
-    NetCommands, RollCatalogs, ScriptValue, SessionEvent, UiScript, BIND_WHEN_PICKED_UP,
+    Ask, ClientCommand, InventoryWait, ItemDisplays, Items, LootConfig, NetCommands, RollCatalogs,
+    ScriptValue, SessionEvent, UiScript, BIND_WHEN_PICKED_UP,
 };
 use crate::client::{
     casting_inventory::InventoryLanded,
@@ -756,7 +756,7 @@ impl ClientHost {
                         line.detailed,
                         &|key| benilla_ui::strings::global(script.lua(), key),
                     ) {
-                        loot_chat(script, "CHAT_MSG_LOOT", text);
+                        self.fire_chat_text(script, "CHAT_MSG_LOOT", text);
                     }
                 }
             });

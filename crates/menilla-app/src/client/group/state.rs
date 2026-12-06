@@ -273,17 +273,6 @@ impl SignalLog {
         self.base + self.entries.len() as u64
     }
 
-    /// The entry with sequence number `seq` and its stamp, while the log holds it.
-    pub(crate) fn at(&self, seq: u64) -> Option<&(GroupStamp, GroupSignal, GroupView)> {
-        self.entries
-            .get(usize::try_from(seq.checked_sub(self.base)?).ok()?)
-    }
-
-    /// The oldest sequence number the log still holds.
-    pub(crate) fn first(&self) -> u64 {
-        self.base
-    }
-
     /// The entries from sequence number `cursor` on, oldest first.
     #[cfg(test)]
     pub(crate) fn since(&self, cursor: u64) -> Vec<GroupSignal> {
@@ -297,6 +286,7 @@ impl SignalLog {
     }
 
     /// Drop the entries logged before the previous age.
+    #[cfg(test)]
     pub(crate) fn age(&mut self) {
         let fired = self
             .aged
@@ -537,7 +527,7 @@ impl GroupState {
             // `0x4ba5f0` opens on Raid Groups for a list with members, every rebuild; the
             // tutorial's own bit makes it fire once (`0x4ba604`-`0x4ba60d`).
             if !members.is_empty() {
-                self.signal(GroupSignal::Tutorial(0x2d));
+                self.signal(GroupSignal::Tutorial(crate::client::tutorial::id::RAID_GROUPS));
             }
             // With names pending, the old rows' lookups are cancelled next.
             if self.raid_names_pending != 0 {
@@ -843,13 +833,6 @@ impl GroupState {
     /// us; empty while no roster is held.
     pub fn raid_rows(&self) -> impl Iterator<Item = u64> + '_ {
         self.cells().raid_rows()
-    }
-
-    /// The rows a raid list's rebuild would write over the members, our flags and the leader as
-    /// they stand, our guid `own`, for a test that seats a raid by hand.
-    #[cfg(test)]
-    pub(crate) fn rebuild_raid(&mut self, own: u64) {
-        self.raid = RaidRow::rebuilt(&self.members, (own, self.own_flags), self.leader);
     }
 
     /// The teardowns the last list or ending raised, for its handler to resolve.

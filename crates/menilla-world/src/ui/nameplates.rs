@@ -107,7 +107,8 @@ fn con_color(player: u32, level: u32) -> [f32; 3] {
         _ => [127. / 255.; 3],
     }
 }
-fn tint(reaction: u8, player: bool) -> [f32; 3] {
+/// The stock plate's bar tint from its zero-based reaction.
+pub fn bar_colour(reaction: u8, player: bool) -> [f32; 3] {
     if reaction <= 1 {
         [1., 0., 0.]
     } else if player {
@@ -222,7 +223,7 @@ impl Nameplates {
                 ),
                 health: unit.health,
                 max_health: unit.max_health,
-                bar_colour: tint(unit.reaction, unit.is_player),
+                bar_colour: bar_colour(unit.reaction, unit.is_player),
                 name: unit.name.clone(),
                 level: unit.level,
                 skull: unit.level.is_some_and(|level| {

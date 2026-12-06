@@ -265,7 +265,6 @@ struct Part {
 /// One physical source leaf and the opaque draw its region may replace.
 #[derive(Clone)]
 pub(crate) struct RetainedDrawPart {
-    pub node: NodeHandle,
     pub item: menilla_assets::static_gx::Item,
     pub draw: myth::renderer::OpaqueDrawIdentity,
 }
@@ -296,6 +295,7 @@ impl RetainedRegionParts {
             .as_ref()
             .map_or_else(Default::default, |states| states[index])
     }
+    #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
     pub fn iter(&self) -> RetainedDrawPartIter<'_> {
         RetainedDrawPartIter {
             parts: self,
@@ -303,20 +303,24 @@ impl RetainedRegionParts {
         }
     }
 }
+#[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) struct RetainedDrawPartView<'a> {
     source: &'a RetainedDrawPart,
     pub state: menilla_assets::static_gx::ItemState,
 }
+#[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 impl std::ops::Deref for RetainedDrawPartView<'_> {
     type Target = RetainedDrawPart;
     fn deref(&self) -> &Self::Target {
         self.source
     }
 }
+#[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) struct RetainedDrawPartIter<'a> {
     parts: &'a RetainedRegionParts,
     index: usize,
 }
+#[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 impl<'a> Iterator for RetainedDrawPartIter<'a> {
     type Item = RetainedDrawPartView<'a>;
     fn next(&mut self) -> Option<Self::Item> {
@@ -326,6 +330,7 @@ impl<'a> Iterator for RetainedDrawPartIter<'a> {
         Some(RetainedDrawPartView { source, state })
     }
 }
+#[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 impl<'a> IntoIterator for &'a RetainedRegionParts {
     type Item = RetainedDrawPartView<'a>;
     type IntoIter = RetainedDrawPartIter<'a>;
@@ -1154,17 +1159,6 @@ impl WorldRooms {
             .read()
             .as_ref()
             .and_then(|g| g.cast_down(point, f32::INFINITY))
-    }
-    pub(crate) fn publish_body_hulls(&mut self, hulls: Arc<Vec<[Vec3; 3]>>) {
-        self.body_hulls = Arc::new(BodyHullPublication::from_hulls(hulls));
-        let raw = self
-            .shared_raw
-            .clone()
-            .unwrap_or_else(|| Arc::new(self.raw.clone()));
-        *self.ground.write() = Some(Arc::new(SourceGroundQuery::with_body_hulls(
-            raw,
-            &self.body_hulls.base,
-        )));
     }
     pub fn ground_query(&self) -> Option<Arc<SourceGroundQuery>> {
         self.ground.read().clone()
@@ -2018,9 +2012,6 @@ impl WorldRooms {
             "liquid_visited":self.frame.as_ref().map_or(0,|f|f.placements.iter().flat_map(|p|&p.liquid_visited).filter(|v|**v).count()),
             "typed_m2_light_models":self.m2.len(),"world_point_lights":self.point_lights.len(),"residency_generation":self.generation})
     }
-    pub fn effect_policies(&self) -> Vec<(NodeHandle, EffectPolicy)> {
-        self.bindings.iter().map(|b| (b.root, b.policy)).collect()
-    }
     pub(crate) fn effect_policy(&self, root: NodeHandle) -> Option<EffectPolicy> {
         self.binding(root).map(|binding| binding.policy)
     }
@@ -2761,7 +2752,6 @@ fn retained_wmo_build(
         let item_index = parts.len();
         source_to_item[source_index] = Some(item_index);
         parts.push(RetainedDrawPart {
-            node: part.node,
             item: Item {
                 id: item_index as u64,
                 geometry: sub.clone(),

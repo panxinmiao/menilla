@@ -136,9 +136,6 @@ impl ClickState {
         self.armed = None;
         self.untraced = false;
     }
-    pub(crate) fn reset(&mut self) {
-        *self = Self::default();
-    }
     fn arm(&mut self, mode: ClickMode, at: Option<[f32; 2]>, pick: Option<ClickPick>) {
         self.armed = Some((
             mode,

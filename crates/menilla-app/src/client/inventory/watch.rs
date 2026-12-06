@@ -87,24 +87,6 @@ pub(crate) enum ItemNotice {
     /// `0x5dee82`): the profession and craft lists' rebuilds (`0x5dee70`, `0x5dee75`) and the
     /// alert recompute (`0x5dee7a`) alone, with no recount.
     ForeignVisible,
-    /// The record a trade getter asked for landed: its callback `0x4c0340` signals `TRADE_UPDATE`
-    /// (`0x4c034f`), for a ready record only. Each getter call that missed registered one callback
-    /// with no dedupe (`0x4c017f`, `0x4c0582`), so an answer writes one notice per call, after the
-    /// notices of the handlers that registered earlier. It concerns no item of ours.
-    TradeRecord { entry: u32 },
-    /// A record landed that tooltips wait on: the item tooltips' callback `0x52e530` rebuilds
-    /// each from what it keeps, and the spell tooltips' `0x52f820` counts its answers down
-    /// ([`crate::ui_items::feed::tooltips_answered`]), for a found record only
-    /// (`0x52e551`, `0x52f826`). It concerns no item of ours.
-    TooltipRecord { entry: u32 },
-    /// A record landed that an action slot's lookup asked for: the bar's callback `0x4e5b80`
-    /// recounts the entry (`0x4e5b8a` → `0x4e5c70`), for a found record only (`0x4e5b86`). It
-    /// concerns no item of ours.
-    ActionRecord { entry: u32 },
-    /// The key record a game object plate's lock line waited on landed: its callback `0x52ad10`
-    /// builds `GameTooltip`'s game object plate again while it keeps one (`0x52ad34`-`0x52ad52`),
-    /// for a found record only (`0x52ad2f`). It concerns no item of ours.
-    LockKeyRecord,
 }
 
 /// What a notice asks of the trade's own column (`0x4bfb10`, `0x4bfb60`).
@@ -181,38 +163,16 @@ pub(crate) struct Run {
     pub(crate) alerts: bool,
     /// The item objects freed at the run's place, after everything else it does.
     pub(crate) freed: Freed,
-    /// The item whose deactivate lets the cursor go when it holds it, before everything else the
-    /// run does ([`Self::clearing_cursor`]).
+    /// The item whose deactivate releases a matching cursor before the other inventory events.
+    /// `ClearCursor(1, 1)` unlocks it and signals in place (`0x495190`, `0x4951d9`).
     pub(crate) cursor: Option<u64>,
 }
 
 impl Run {
-    /// Whether the run does nothing.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.notice.is_none()
-            && self.signals.is_empty()
-            && self.unlocks.is_empty()
-            && self.bags.is_empty()
-            && !self.alerts
-            && self.freed == Freed::Nothing
-            && self.cursor.is_none()
-    }
-
     /// A run that frees `freed` and does nothing else.
     pub(crate) fn freeing(freed: Freed) -> Self {
         Self {
             freed,
-            ..Self::default()
-        }
-    }
-
-    /// `CGItem_C::Deactivate`'s cursor leg on `item` (`0x5d86c9`-`0x5d86e9`): an item the cursor
-    /// holds (`GetCursorItemGuid 0x494c60`) is let go as `ClearCursor(1, 1)` (`0x495190`), which
-    /// unlocks it (`0x4951d9`) and signals as it runs. The cursor is the interface's, so the run
-    /// compares it where it fires, at the deactivate's place.
-    pub(crate) fn clearing_cursor(item: u64) -> Self {
-        Self {
-            cursor: Some(item),
             ..Self::default()
         }
     }
@@ -406,8 +366,7 @@ impl ItemNotice {
             | Self::EntryRecord { entry, .. }
             | Self::StackCount { entry, .. }
             | Self::SpellCharges { entry, .. }
-            | Self::Enchantment { entry, .. }
-            | Self::ActionRecord { entry } => vec![*entry],
+            | Self::Enchantment { entry, .. } => vec![*entry],
             Self::Entry {
                 old,
                 new,
@@ -423,10 +382,7 @@ impl ItemNotice {
             Self::Seat { old, new } => old.iter().chain(new.iter()).copied().collect(),
             Self::Bag { entries } => entries.clone(),
             Self::Visible { old, new } => vec![*old, *new],
-            Self::TradeRecord { .. }
-            | Self::TooltipRecord { .. }
-            | Self::LockKeyRecord
-            | Self::ForeignVisible => Vec::new(),
+            Self::ForeignVisible => Vec::new(),
         }
     }
 
@@ -517,23 +473,6 @@ where
     /// Whether `fields` is an item the active player owns (`ITEM_FIELD_OWNER`, `[item+0x114]`).
     fn ours(&self, fields: &ObjectFields) -> bool {
         fields.is_item() && self.me.is_some() && fields.item_owner() == self.me
-    }
-
-    /// The notices of one block's notify on `guid` ([`Notified`]): `fields`
-    /// is the store now.
-    #[cfg(test)]
-    pub(crate) fn values(
-        &self,
-        guid: u64,
-        kind: ObjectType,
-        fields: &ObjectFields,
-        block: &Notified,
-        bags: &mut impl std::ops::DerefMut<Target = BagCache>,
-    ) -> Vec<ItemNotice> {
-        self.placed_values(guid, kind, fields, block, bags)
-            .into_iter()
-            .filter_map(|(_, r)| r.notice)
-            .collect()
     }
 
     /// The runs of one block's notify on `guid` ([`Notified`]), `fields` the

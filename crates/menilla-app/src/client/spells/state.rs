@@ -46,7 +46,6 @@ pub(crate) enum SpellEffect {
     },
     PrecastEnd {
         unit: u64,
-        spell_id: u32,
         tail: bool,
     },
     /// Source cancel_reaping's UnitEdit::AbortCasting, distinct from GO's
@@ -58,10 +57,9 @@ pub(crate) enum SpellEffect {
     Go {
         caster: u64,
         spell_id: u32,
-        target: Option<u64>,
     },
     Chain(u32),
-    Boundary(&'static str),
+    RangedSheath { unit: u64 },
     SendFailed(&'static str),
 }
 #[derive(Clone, Debug)]
@@ -322,9 +320,6 @@ impl SpellState {
         self.cancel(true, true, 0x1c, commands);
         true
     }
-    pub(crate) fn cancel_repeat(&mut self, commands: &Sender<ClientCommand>) {
-        self.cancel_repeat_on(None, commands);
-    }
     pub(crate) fn cancel_repeat_on(
         &mut self,
         player: Option<u64>,
@@ -446,19 +441,11 @@ impl SpellState {
             .get(&unit)
             .is_some_and(|p| id.is_none_or(|id| p.spell_id == id));
         if matches {
-            let p = self.precasts.remove(&unit).unwrap();
-            self.emit(SpellEffect::PrecastEnd {
-                unit,
-                spell_id: p.spell_id,
-                tail,
-            });
+            self.precasts.remove(&unit);
+            self.emit(SpellEffect::PrecastEnd { unit, tail });
         } else if id.is_none() && !self.precasts.contains_key(&unit) {
             // End with the unit's own +0xc8c matches its empty value too.
-            self.emit(SpellEffect::PrecastEnd {
-                unit,
-                spell_id: 0,
-                tail,
-            });
+            self.emit(SpellEffect::PrecastEnd { unit, tail });
         }
     }
 }

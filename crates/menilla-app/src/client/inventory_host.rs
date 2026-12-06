@@ -329,17 +329,6 @@ impl ClientHost {
         script.set_player_req_state(self.item_requirements().unwrap_or_default());
         script.set_known_spells(known);
     }
-    pub(super) fn item_already_bound(&self, guid: u64) -> bool {
-        let s = self.shared.borrow();
-        let Some(f) = s.objects.object(guid).map(|o| &o.fields) else {
-            return false;
-        };
-        inventory::items::already_bound(
-            f,
-            inventory::items::record_flags(&s.casting_items, f.object_entry().unwrap_or(0), guid),
-            self.catalogs.inventory.enchants.as_ref(),
-        )
-    }
     pub(super) fn seat_item_record(&self, script: &mut UiScript, entry: u32) -> bool {
         let view = {
             let s = self.shared.borrow();
@@ -924,18 +913,6 @@ impl ClientHost {
                         script.fire_event("BAG_UPDATE_COOLDOWN", vec![]);
                         script.signal_point(self);
                         self.inventory_signals(script, signals);
-                    }
-                    Some(ItemNotice::TradeRecord { .. }) => {
-                        script.fire_event("TRADE_UPDATE", vec![]);
-                        script.signal_point(self);
-                    }
-                    Some(ItemNotice::TooltipRecord { entry }) => {
-                        script.answer_item_tooltips(entry);
-                        script.signal_point(self);
-                    }
-                    Some(ItemNotice::LockKeyRecord) => {
-                        script.tooltip_object_refresh();
-                        script.signal_point(self);
                     }
                     other => {
                         if matches!(other, Some(ItemNotice::Seat { .. })) {
