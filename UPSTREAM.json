@@ -30,7 +30,7 @@
     "provider": "menilla-world/src/effects/native.rs: load_native_effect_assets, NativeEffectsRuntime::ingest_assets, NativeEffectsRuntime::sync_frames",
     "source": "Pinned benilla-world/src/particles/{sim,model,buffer,render}.rs; existing Myth effects/kernel, simulation, recursive, ride and geometry adapters",
     "backend_extension": "CPU-only versioned Worker payload carries emitter/ribbon definitions, child geometry and textures. Live owner palettes/sequence times come from NativeEmitterFrame; one shared GPU bank and owner_sort_key preserve world effect order. No duplicate owner bone-animation curves or gameplay dependencies.",
-    "validation": "Validation results are recorded in [local path] and ../myth_survivors/docs/checkpoints/2026-10-31-model-runtime-cutover/README.md; this provenance entry does not assert acceptance. Source integration preserves actual palette axes, separate free/visual clocks, creation-order depth ties and source-replacement cleanup. Absent MPQ owners are explicit omissions; read failures for available owners remain loading errors."
+    "validation": "Historical run results are kept separately from this source record. Source integration preserves actual palette axes, separate free and visual clocks, creation-order depth ties and source-replacement cleanup. Absent MPQ owners are explicit omissions. Read failures for available owners remain loading errors."
   },
   "web_reference": {
     "repository": "https://github.com/Arnesen/wenilla",

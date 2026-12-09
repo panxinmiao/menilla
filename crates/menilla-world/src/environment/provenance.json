@@ -2,7 +2,7 @@
   "schema": 1,
   "baseline": "https://github.com/samwhosung/benilla",
   "baselineCommit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
-  "reusedBackendRepository": "[local path]",
+  "reusedBackendRepository": "myth_survivors",
   "reusedBackendHead": "83703b0565c829d205fead65fe4e9d03eee62d49",
   "license": "MIT OR Apache-2.0",
   "reusedBackendPorts": [

@@ -7,7 +7,7 @@
     "crates/benilla-world/src/ffx_glow.rs",
     "crates/benilla-world/src/shaders/ffx_glow.wgsl"
   ],
-  "reusedMythPort": "[local path]",
+  "reusedMythPort": "myth_survivors",
   "frozenGameHead": "83703b0565c829d205fead65fe4e9d03eee62d49",
   "license": "MIT OR Apache-2.0",
   "inputs": [

@@ -5,10 +5,10 @@ window and update/render loop. It reads the installed MPQs and uses a state
 directory outside that installation for local configuration.
 
 From the workspace root, build with `cargo build -p menilla`. For a bounded
-native startup check, run `cargo run -p menilla -- --data D:/WoW/Data --check 2
+native startup check, run `cargo run -p menilla -- --data "/path/to/WoW/Data" --check 2
 --silent` on one command line. This mode disables network IO, saved credentials
 and persistent client state, and requires at least three submitted frames.
-An interactive session instead uses `--data D:/WoW/Data --state out/native-client`
+An interactive session uses `--data "/path/to/WoW/Data" --state out/native-client`
 with an optional `--host` login-server override. Supply the actual installation
 path; never put the state directory inside that installation.
 
