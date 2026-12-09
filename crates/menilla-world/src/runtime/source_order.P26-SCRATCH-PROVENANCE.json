@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "license": "MIT OR Apache-2.0",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "engine_revision": "819c8504531550be2ea0805075b69a2a24945240",
+  "scope": "Retain allocation for SourceOrder entries/parents/no_fill_roots only. Clear and completely re-collect current source inputs on every prepare; no logical-result cache, revision gate or changed source comparator.",
+  "source": {
+    "path": "crates/benilla-world/src/model_render/order.rs",
+    "sha256_lf": "b7c27f1c886cf7dfd1abcc115495226f6da9c2e733c372038ab12b4078ecf877",
+    "mechanism": "Source M2 link/material facts and each view transparent order remain authoritative. This host allocation reuse changes no comparison, material episode, visibility, transform or queued-phase policy."
+  },
+  "adapted": {
+    "path": "crates/menilla-world/src/runtime/source_order.rs",
+    "before_sha256_lf": "b1d0c24429473711b7dbd446a7239f984458261c7435fccbd972dae4e38cd8de",
+    "after_sha256_lf": "c57049c7a96b436bd8eaf75bbac0b4f58bc48cb2dfff1b25ec9cc88b41523147"
+  },
+  "contracts": [
+    "The three empty working collections are owned by SourceOrder and cleared after its existing collect timer starts on every prepare, including empty, hidden, changed-view and replacement-scene calls.",
+    "Every current behavior binding, disabled metadata included, is still enumerated in the same order. Read no_depth_fill and parent_key again; resolve every actual mesh/node visibility predicate before collecting copied batches.",
+    "The parent table still contains hidden/opaque model roots and preserves last-binding-wins. No HashMap/HashSet iteration participates in output order; only membership and lookup do.",
+    "DepthPrimes synchronization/retirement and its material handle plus Arc identity validation still run before the same render-state flush. Per-view current material, parent transform, batch center and camera reads remain unchanged.",
+    "Iterate the retained entries by copied reference for this same call; do not consume their allocation. Clear before any subsequent read. Entries contain Copy node handles/batch facts only, with no asset lease or node ownership.",
+    "Keep keys, last_order and TransparentOrderCohort behavior unchanged. Source ordering comparator, authored depth/winding, clocks, materials, animation, events and source identity are not skipped."
+  ],
+  "capacity_limit": "Collections retain the per-SourceOrder peak capacity until their owning world/preview drops. HashMap/HashSet clear may touch retained control-table capacity, so a very large same-world population followed by a smaller scene can keep extra memory/clear cost; no new shrink heuristic, capacity observer or cache invalidation is added. Vec/collections are empty logically before each re-collect. This is not expected to eliminate the whole collect traversal; outcome may be noisy or neutral.",
+  "validation": {
+    "existing_gpu_selectors": [
+      "runtime::source_order::gpu_tests::source_order_world_and_no_depth_fill_preview_change_actual_pixels",
+      "runtime::source_order::gpu_tests::source_order_segments_nonmonotonic_depths_and_rejects_stale_material_identity",
+      "runtime::source_order::gpu_tests::source_order_depth_prime_masks_colour_preserves_later_colour_and_retires"
+    ],
+    "existing_redress_selector": "presentation::actors::gpu_tests::installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels",
+    "scope": "Existing repeated prepare cases cover changing camera/order, no-fill toggles, opaque/fading current materials, stale material identity, hide/restore and retiring geometry; real redress covers attachment rebind. No mirror test or new matrix."
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-world/src/runtime/source_order.rs": "c57049c7a96b436bd8eaf75bbac0b4f58bc48cb2dfff1b25ec9cc88b41523147"
+  }
+}

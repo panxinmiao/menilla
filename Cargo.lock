@@ -2542,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "myth-engine"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "glam 0.32.1",
  "log",
@@ -2560,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "myth_animation"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "glam 0.32.1",
  "log",
@@ -2573,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "myth_app"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "bitflags 2.11.1",
  "console_error_panic_hook",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "myth_assets"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "base64",
  "bytemuck",
@@ -2636,7 +2636,7 @@ dependencies = [
 
 [[package]]
 name = "myth_core"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "glam 0.32.1",
  "lasso",
@@ -2648,7 +2648,7 @@ dependencies = [
 
 [[package]]
 name = "myth_egui"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2664,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "myth_gaussian"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "glam 0.32.1",
  "half",
@@ -2679,7 +2679,7 @@ dependencies = [
 
 [[package]]
 name = "myth_gizmos"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "glam 0.32.1",
@@ -2687,7 +2687,7 @@ dependencies = [
 
 [[package]]
 name = "myth_macros"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2696,7 +2696,7 @@ dependencies = [
 
 [[package]]
 name = "myth_render"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "bitflags 2.11.1",
  "bumpalo",
@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "myth_resources"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "bitflags 2.11.1",
  "bytemuck",
@@ -2757,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "myth_scene"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 dependencies = [
  "bitflags 2.11.1",
  "bytemuck",

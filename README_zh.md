@@ -17,7 +17,7 @@ Menilla 是基于 Myth Engine 开发的《魔兽世界》1.12.1（构建号 5875
 
 准备 Rust 1.98.1、平台所需的编译工具，以及你合法取得的 1.12.1 安装中的 `Data` 目录。Windows 需要 MSVC 构建工具，macOS 需要 Xcode 命令行工具，Debian 或 Ubuntu 需要 C 工具链、`pkg-config`、`libasound2-dev` 和 `libudev-dev`。[Rust 工具链](rust-toolchain.toml)
 
-开发构建需要将 Myth Engine 源码放在 Menilla 的同级目录 `../myth-engine-game-support`。已有引擎工作区时，可以用符号链接或 Windows 目录联接指向它。`engine_revision` 字段记录当前固定的引擎开发提交。公开构建还需用 Myth 0.4.0 的正式发布提交验证。[引擎与上游版本](UPSTREAM.json)
+将 Myth Engine 源码放在 Menilla 的同级目录 `../myth-engine-game-support`，并使用 `UPSTREAM.json` 记录的 Myth 0.4.0 正式发布提交。`engine_revision` 为空时，该源码快照仍待正式版本验证。[Myth Engine](https://github.com/panxinmiao/myth) · [引擎与上游版本](UPSTREAM.json)
 
 在 Menilla 仓库根目录运行。建议先体验离线查看器。
 

@@ -13,7 +13,7 @@ Use authorized test accounts for live checks and keep credentials out of Git and
 ## Menilla fork contract
 
 Read `docs/MENILLA.md` for the runtime boundary. `UPSTREAM.json` records the
-Benilla baseline, reference branch and engine revision.
+Benilla baseline and the public Myth release revision.
 
 - Preserve engine-independent formats, protocol, Lua, UI and data tools in their
   shared crates. Put Myth integration in `menilla-*`.

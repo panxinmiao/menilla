@@ -17,7 +17,7 @@ The shared Web runtime provides asset loading, workers and audio for browser con
 
 You need Rust 1.98.1, a native build toolchain, and the `Data` directory from your own legally obtained 1.12.1 installation. On Windows, use the MSVC build tools. On macOS, install the Xcode command-line tools. On Debian or Ubuntu, install a C toolchain, `pkg-config`, `libasound2-dev` and `libudev-dev`. [Rust toolchain](rust-toolchain.toml)
 
-For a development build, place the Myth Engine checkout alongside Menilla at `../myth-engine-game-support`. A symlink or Windows junction to the checkout also works. The `engine_revision` field records the current engine development commit. Public builds are pending validation against the published Myth 0.4.0 revision. [Engine and upstream pins](UPSTREAM.json)
+Place Myth Engine beside Menilla at `../myth-engine-game-support`. Use the public Myth 0.4.0 release commit recorded in `UPSTREAM.json`. While `engine_revision` is unset, this source snapshot is pending validation against the official release. [Myth Engine](https://github.com/panxinmiao/myth) · [Engine and upstream pins](UPSTREAM.json)
 
 From the Menilla repository root, start with the offline viewer:
 
