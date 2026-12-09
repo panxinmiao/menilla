@@ -1,9 +1,9 @@
 # `reference/`: benilla-re's tables, vendored
 
-Byte-for-byte copies of the [benilla-re](https://github.com/samwhosung/benilla-re) tables benilla
-reads, under their benilla-re names, taken at the commit `PIN` holds (40 hex digits). benilla-re
-documents every column (`tables/README.md`) and rebuilds each table from the client's exe; nothing
-here is edited by hand, and nothing here is Blizzard content.
+These tables are unmodified copies from the benilla-re commit recorded in [PIN](PIN).
+The upstream `tables/README.md` documents the columns and how benilla-re regenerates
+them from the original client executable. The tables include client identifiers and
+text such as CVar help. [benilla-re](https://github.com/samwhosung/benilla-re)
 
 The pin moves when a change needs a row benilla-re has after it, and with that change: to a
 commit on benilla-re's main (the script refuses any other), then the sync, then the tests that

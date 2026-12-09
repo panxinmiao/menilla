@@ -1,23 +1,54 @@
+[简体中文](README_zh.md)
+
 # Menilla
 
-Menilla is a Rust client for World of Warcraft 1.12.1 (build 5875) using Myth Engine. It speaks the original network protocol and reads the player's MPQs for maps, models, audio, GlueXML and FrameXML. Supply your own installation and a compatible realm to play.
+Menilla is an independent Rust client and offline world viewer for World of Warcraft 1.12.1 (build 5875), built with Myth Engine. It is a fork of Benilla. Menilla keeps Benilla’s asset readers, Lua and interface runtime, and network protocol, and integrates them with Myth’s native renderer. [Myth Engine](https://github.com/panxinmiao/myth) · [Benilla](https://github.com/samwhosung/benilla)
+
+## What you can run
+
+| Entry point | What it does |
+| --- | --- |
+| `menilla-worldview` | Explore terrain, buildings and animated models with a free camera. Preview time of day, weather and water, or capture a frame. Runs offline without a realm or account. |
+| `menilla` | Open the original login interface using local game data and connect to a compatible 1.12.1 realm. Client compatibility is still in development. |
+
+The shared Web runtime provides asset loading, workers and audio for browser consumers. Menilla’s standalone viewer and network client are native applications.
 
 ## Build and run
 
-Use the toolchain in `rust-toolchain.toml`. Cargo expects the Myth Engine checkout at `../myth-engine-game-support`. That path can be a symlink or junction to an existing engine checkout. The engine revision for reproducible builds is recorded in [UPSTREAM.json](UPSTREAM.json).
+You need Rust 1.98.1, a native build toolchain, and the `Data` directory from your own legally obtained 1.12.1 installation. On Windows, use the MSVC build tools. On macOS, install the Xcode command-line tools. On Debian or Ubuntu, install a C toolchain, `pkg-config`, `libasound2-dev` and `libudev-dev`. [Rust toolchain](rust-toolchain.toml)
+
+For a development build, place the Myth Engine checkout alongside Menilla at `../myth-engine-game-support`. A symlink or Windows junction to the checkout also works. The `engine_revision` field records the current engine development commit. Public builds are pending validation against the published Myth 0.4.0 revision. [Engine and upstream pins](UPSTREAM.json)
+
+From the Menilla repository root, start with the offline viewer:
 
 ```sh
-cargo build --release --locked --no-default-features -p menilla
-./target/release/menilla --data "/path/to/WoW/Data"
-
-cargo build --release --locked -p menilla-worldview
-./target/release/menilla-worldview --data "/path/to/WoW/Data"
+cargo run --release --locked --no-default-features -p menilla-worldview -- --data "/path/to/WoW/Data"
 ```
 
-The first executable opens the network client with the original login interface. The second opens the offline world viewer. On Windows the binaries have the `.exe` suffix. See the [client and viewer guide](docs/MENILLA.md) for controls and capture options, and the [test client guide](docs/MENILLA-TEST-CLIENT.md) for isolated local state.
+Hold the right mouse button to look around, use W/A/S/D to move and Q/E to descend or ascend. The viewer opens game data read-only. For fixed cameras, asset checks and offline captures, see the [viewer guide](docs/MENILLA.md#build-and-run).
 
-## Comparing with Benilla
+To open the network client, run the following command and set your compatible realm on the login screen. Keep the state directory outside the original installation.
 
-Menilla's shared `benilla-*` crates provide formats, protocol, Lua, UI and tools. [Workspace map](docs/MAP.md)
+```sh
+cargo run --release --locked --no-default-features -p menilla -- --data "/path/to/WoW/Data" --state out/menilla-state
+```
 
-Menilla derives from [Benilla](https://github.com/samwhosung/benilla). The source is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Game assets are read from the installation at runtime.
+On Windows, replace the sample data path with one such as `"C:\Games\WoW\Data"`. Cargo builds `menilla-worldview.exe` and `menilla.exe` on Windows.
+
+## How Menilla uses Myth
+
+- The `benilla-*` crates read the MPQ patch chain and decode terrain, textures and M2/WMO geometry. They also provide the shared protocol, Lua and FrameXML runtime.
+- `menilla-assets` converts decoded models, textures and terrain into Myth resources, including materials, skeletons and animation clips.
+- `menilla-world` streams terrain and world objects as the camera moves. It uses Myth to render and compose world geometry, skeletal animation, environment effects and the interface.
+
+The client and viewer share the same world integration. [Workspace map](docs/MAP.md)
+
+## Contributing
+
+For a bug report, include your Menilla and Myth revisions, operating system, and steps to reproduce. For a rendering issue, add the GPU, backend, map, position and camera settings. Redact account and realm credentials, and keep original game files out of reports and patches. [Contribution guide](docs/CONTRIBUTING.md)
+
+## License and credits
+
+Menilla’s project source is dual-licensed under MIT or Apache-2.0. Menilla derives from Benilla and retains upstream copyright and license notices. Dependency and component notices remain with their respective sources. [MIT](LICENSE-MIT) · [Apache-2.0](LICENSE-APACHE) · [Upstream provenance](UPSTREAM.json) · [Reference tables](reference/README.md)
+
+Menilla reads the user’s game installation at runtime. The game data is governed by its own terms. World of Warcraft is a trademark of Blizzard Entertainment, Inc.

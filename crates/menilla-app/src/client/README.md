@@ -125,14 +125,13 @@ no network workers or environment credentials. Run it explicitly with
 `MYTH_WOW_DATA` and `--features native-client -- --ignored`; it does not prove
 GPU presentation, native input or a live server session.
 
-The next node binds live relations, reputation/group data, source selection
-continuations and native press-time picking. See `RELATIONS-SELECTION-PROVENANCE.json`
-for its contracts and the
-still-unbound spell, interaction and presentation owners. It supersedes older
-phase-3/4 statements that all selection/relations/group reads are unbound.
+The client binds live relations, reputation and group data, source selection
+continuations and native press-time picking. See
+[relations and selection provenance](RELATIONS-SELECTION-PROVENANCE.json).
 
-P8 adds ordinary GameObject/lock use, shared NPC interaction, gossip and merchant
-buy/sell/buyback/repair ownership. The ignored socket workflow
+Native services handle ordinary GameObject/lock use, shared NPC interaction,
+gossip and merchant buy/sell/buyback/repair ownership. See
+[service provenance](P8-SERVICES-PROVENANCE.json). The ignored socket workflow
 requires explicit `MENILLA_LIVE_IDENTITY` opt-in. Normal app `--include-ignored`
 gates must skip `installed_live_local_service_workflow` and
 `installed_live_expanded_service_workflow` as well as the existing

@@ -185,7 +185,7 @@
     "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
   },
   "local_test_documents_delta": {
-    "scope": "Selected-install loose-file reader; docs/MENILLA-TEST-CLIENT.md",
+    "scope": "Selected-install loose-file reader",
     "changed_adapters": [
       "crates/menilla-world/src/ui/mod.rs"
     ]

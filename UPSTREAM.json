@@ -10,7 +10,7 @@
   "backend": "Myth Engine",
   "engine_revision": "917e9908d8be3360c59a69c5b139f8a53c600b43",
   "engine_revision_scope": "Native and Web use the shared material storage and animation APIs from the 0.4.0 release branch. Individual subsystem validation records retain their historical engine revisions.",
-  "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
+  "engine_free_policy": "Retain pinned native algorithms. Browser platform seams are documented with the affected crates and in web/runtime/README.md.",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
     "benilla-assets",

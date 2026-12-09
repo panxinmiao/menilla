@@ -68,7 +68,8 @@ The original actor publication tracked source body-facing/pitch/bank and terrain
 appear/despawn visual lifetimes, full GO transient/state/custom
 animation dispatch, corpse drowned verdicts, spell/aura/combat visual requests and the complete
 equipment emitter/animation/light graph still need their source consumers connected. GO starts
-at its source rest slot and an unprobed corpse at Dead (including the source fallback). The individual source-kernel manifests track their own pins.
+at its source rest slot and an unprobed corpse at Dead (including the source fallback).
+The individual source-kernel manifests record their own revisions.
 The server's TimeSpeed/game-minute owner is also not yet connected: this view still uses its
 configured `minute` (default 720). Virtual animation age and weather real time are separate
 from that remaining time-of-day consumer.

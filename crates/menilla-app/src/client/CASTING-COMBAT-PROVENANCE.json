@@ -4,7 +4,7 @@
   "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
   "baseline": "baf6cf0f48d7f66f2ca0e0b6ae9d716f51f59168",
-  "scope": "P6 ordinary player casting, real action book/bar, aura and basic server-authoritative combat composition; see docs/MYTH-CLIENT-CASTING-COMBAT.md for explicit boundaries.",
+  "scope": "P6 ordinary player casting, real action book/bar, aura and basic server-authoritative combat composition.",
   "source_sha256_lf": {
     "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
     "crates/benilla-app/src/ui_world_enter.rs": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525",

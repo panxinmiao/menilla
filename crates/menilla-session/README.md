@@ -1,9 +1,9 @@
 # menilla-session
 
-The source WoW 1.12.1 GlueXML session manager and native parked network IO,
-without Bevy, graphics, a window or game rules. The original protocol and UI
-types cross this boundary directly. `PROVENANCE.json` and `IO-PROVENANCE.json`
-identify the source files and the extraction changes.
+The WoW 1.12.1 GlueXML session manager and native network IO are independent of
+graphics, windowing and game rules. The protocol and UI types cross this boundary
+directly. `PROVENANCE.json` and `IO-PROVENANCE.json` identify the source files
+and the extraction changes.
 
 `SharedGlueMgr` implements the existing `benilla_ui::script::GlueHost`. Its
 verbs return real `GlueSignal` entries, including `Resume` points, so a Lua

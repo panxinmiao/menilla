@@ -6,6 +6,8 @@
 # --- Blizzard-owned content: NEVER commit ---
 # The user's legally-installed 1.12.1 client. Read at runtime; not redistributed.
 /WoW
+/Data/
+*.[Mm][Pp][Qq]
 # Cached / extracted assets derived from the user's install.
 /extracted/
 /out/
@@ -20,6 +22,7 @@
 # same name. Machine-local by definition — `crate::local_state`
 # is the only thing in the tree that may write it.
 /benilla-config
+/menilla-config/
 
 # The account a scripted run from this checkout logs in as (scripts/probe-identity.sh and the
 # client's account guard read it): WOW_USER=, WOW_PASS=, WOW_CHAR=, one per line. A credential.

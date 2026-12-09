@@ -33,7 +33,7 @@ bytes are reused. FrameXML inheritance/OnLoad order and event error-handler
 dispatch follow the newer upstream implementation; live reads still support
 the pushed-snapshot host path. Movie decoding remains an upstream dependency,
 without claiming Myth movie rendering or audio acceptance. See the
-[consumer boundary](../../docs/UI-UPGRADE-CONSUMER.md) and `UPSTREAM.json`.
+[browser runtime guide](../../web/runtime/README.md) and `UPSTREAM.json`.
 
 ## Windows test-support seam
 

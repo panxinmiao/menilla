@@ -1,8 +1,8 @@
 # Native Myth client composition
 
 The `menilla` executable composes the source session with Myth's one native
-window and update/render loop. It reads the installed MPQs; local configuration
-uses an explicit state directory outside that installation.
+window and update/render loop. It reads the installed MPQs and uses a state
+directory outside that installation for local configuration.
 
 From the workspace root, build with `cargo build -p menilla`. For a bounded
 native startup check, run `cargo run -p menilla -- --data D:/WoW/Data --check 2
@@ -185,7 +185,7 @@ directory. `MYTH_WOW_DATA` identifies its read-only Data directory.
 
 ## Remaining full-client work
 
-All eight Benilla query caches now persist
+All eight Benilla query caches persist
 original server replies. On a same-realm restart the stock tooltip uses the saved
 item template, and the gossip frame selects a greeting from the saved NPC text
 blocks when a fresh menu arrives. For individual entry points,

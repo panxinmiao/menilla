@@ -66,7 +66,7 @@
     "crates/menilla-world/src/presentation/actors/locomotion/PROVENANCE.json",
     "crates/menilla-world/src/runtime/source_picking.PROVENANCE.json"
   ],
-  "source_fixture_manifest": "docs/REFERENCE-FIXTURES.json",
+  "source_fixture_manifest": "tests/REFERENCE-FIXTURES.json",
   "full_client_complete": false,
   "original_server_morph_acceptance": false,
   "hardware_audio_acceptance": false,

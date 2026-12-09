@@ -79,7 +79,7 @@
     "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
   },
   "local_test_documents_delta": {
-    "scope": "Selected-install loose-file reader; docs/MENILLA-TEST-CLIENT.md",
+    "scope": "Selected-install loose-file reader",
     "changed_adapters": [
       "crates/menilla-world/src/ui/mod.rs"
     ]

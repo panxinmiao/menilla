@@ -4,7 +4,7 @@
   "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
   "baseline": "1a5e48170fe2edb07a6b18f465cb7e4a15d05acf",
-  "scope": "P7 item use, canonical inventory/equipment and ordinary corpse loot composition; see docs/MYTH-CLIENT-INVENTORY-LOOT.md.",
+  "scope": "P7 item use, canonical inventory/equipment and ordinary corpse loot composition.",
   "source_sha256_lf": {
     "crates/benilla-app/src/ui_char.rs": "8a5b7b38bf9f10790bb31e9e45f1f5e4c03711edeeb7ae2631eea4b6710d2959",
     "crates/benilla-app/src/items.rs": "05144292405393ab26dedf9773a31a7aedd4168be279eec60c0165115a206f4d",

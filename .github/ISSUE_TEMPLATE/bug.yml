@@ -5,7 +5,7 @@ body:
     id: what
     attributes:
       label: What happened
-      description: Screenshots or a clip help a lot; drag them in here.
+      description: Share redacted logs or screenshots that you can publish. Keep account credentials, private realm details and original game files out of the report.
     validations:
       required: true
   - type: textarea
@@ -16,10 +16,10 @@ body:
     id: steps
     attributes:
       label: How to see it
-      placeholder: Where you were and what you did.
+      placeholder: Say which executable you used. For rendering issues, include the map, position and camera settings.
   - type: input
     id: build
     attributes:
       label: Build and setup
-      description: The Menilla commit or build version, your OS, and the server you play on.
-      placeholder: "git rev-parse --short HEAD, release build, macOS, VMaNGOS"
+      description: Include the Menilla version or commit, Myth revision, operating system, and GPU/backend for rendering issues.
+      placeholder: "Menilla commit, Myth revision, Windows 11, GPU model, Vulkan"

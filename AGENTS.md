@@ -1,12 +1,14 @@
 # Menilla
 
-This is the Myth Engine client for World of Warcraft 1.12.1. The stock client defines the behavior to reproduce. Start with the [development method](docs/METHOD.md), [workspace map](docs/MAP.md) and [contribution guide](docs/CONTRIBUTING.md). The pinned tables in `reference/` identify the client addresses and data used to check the implementation.
-
-@docs/METHOD.md
+This is the Myth Engine client for World of Warcraft 1.12.1. Use the stock client behavior and the pinned tables in `reference/` when checking the implementation. Start with the [workspace map](docs/MAP.md) and [contribution guide](docs/CONTRIBUTING.md).
 
 ## Local migration validation
 
-Use scoped headless and background checks. Test substantial rendering changes in the native viewer.
+Prefer existing headless CPU/GPU tests and background checks. Exercise native
+input for changes that affect it. Commit completed migration nodes with their
+actual validation and known failures. Run performance checks for substantial
+performance-relevant changes and defer unified acceptance until migration is complete.
+Use authorized test accounts for live checks and keep credentials out of Git and logs.
 
 ## Menilla fork contract
 

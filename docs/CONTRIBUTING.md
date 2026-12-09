@@ -1,7 +1,15 @@
 # Contributing to Menilla
 
-Start with the [development method](METHOD.md), the [workspace map](MAP.md) and the [client build instructions](../README.md). For a behavior change, give the client build, expected and observed behavior, and a way to reproduce it. For a rendering report include the map, position, camera and relevant client settings. A packet sequence, stock UI call or client address can help identify the matching code.
+Start with the [build instructions](../README.md#build-and-run) and [workspace map](MAP.md).
 
-Implement WoW-specific behavior in the appropriate Menilla crate. The shared parsers, protocol, Lua and UI crates have callers across backends and platforms. Preserve their observable behavior when porting upstream fixes. Generic rendering facilities belong in Myth Engine. Keep revision-specific evidence with the affected mechanism.
-
-Run the relevant Cargo tests and exercise the affected client or viewer entry point. Record the checks performed, including the platform and whether original assets or a live realm were used. Keep game data and account information outside patches and reports. The upstream project's own contribution process is documented in `docs/CONTRIBUTING.md` on the reference branch.
+- In a bug report, include the Menilla and Myth revisions, operating system,
+  executable and reproduction steps. For a rendering issue, add the GPU,
+  graphics backend, map, position and camera settings.
+- Keep game-specific behavior in Menilla and general rendering facilities in
+  Myth Engine. Preserve observable behavior when porting changes to shared crates.
+  Record each source revision with the code that uses it.
+- Reproduce the issue and run the relevant tests. For rendering changes, check
+  actual pixels at the reported camera. Exercise the affected client or viewer
+  entry point and report the platform and coverage.
+- Keep the game installation read-only and write local test output under `out/`.
+  Keep original game files, credentials and private realm details out of reports.

@@ -12,4 +12,4 @@
 | Stock interface | `benilla-lua`, `benilla-mlua`, `benilla-ui` | Lua execution, host bindings and FrameXML |
 | Tools | `benilla-buildstamp`, `benilla-visual` | Build metadata and image comparison |
 
-Use `cargo metadata --no-deps --format-version 1` for the current package paths and targets. The [Menilla guide](MENILLA.md) describes the runtime, and the [Web guide](WEB.md) describes browser integration.
+Use `cargo metadata --no-deps --format-version 1` for the current package paths and targets. See the [Menilla runtime guide](MENILLA.md).
