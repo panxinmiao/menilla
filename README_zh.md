@@ -35,6 +35,17 @@ cargo run --release --locked --no-default-features -p menilla -- --data "/path/t
 
 在 Windows 上把示例数据路径替换成类似 `"C:\Games\WoW\Data"` 的路径。构建出的程序分别为 `menilla-worldview.exe` 和 `menilla.exe`。
 
+## 全屏性能
+
+使用 Myth Engine 0.4.0 的 Menilla 在 Apple M5 Pro 上连接 VMaNGOS 测试服，在北郡全屏运行。垂直同步和应用限帧均已关闭，帧间隔按相邻两次 `present()` 返回计时。
+
+| 全屏实际像素 | 呈现提交/秒 | 平均帧间隔 | P95 | P99 |
+| --- | ---: | ---: | ---: | ---: |
+| 3024×1898（原生全屏） | 256.3 | 3.90 ms | 4.31 ms | 6.01 ms |
+| 1920×1200 | 284.2 | 3.52 ms | 3.91 ms | 4.74 ms |
+
+[测试条件和分段结果](docs/MENILLA.md#live-northshire-performance)
+
 ## Menilla 如何使用 Myth
 
 - `benilla-*` 读取 MPQ 补丁链，并解码地形、纹理和 M2/WMO 几何。网络协议、Lua 和 FrameXML 运行时也保留在这一层。

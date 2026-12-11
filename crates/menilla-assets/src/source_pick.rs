@@ -307,8 +307,7 @@ pub fn occludes_pick(static_doodad: bool, blend: benilla_formats::ModelBlend) ->
 }
 
 #[cfg(test)]
-#[path = "source_pick/reference_fixtures.rs"]
-mod reference_fixtures;
+mod tests;
 
 #[cfg(test)]
 #[path = "source_pick/posed_bounds_tests.rs"]

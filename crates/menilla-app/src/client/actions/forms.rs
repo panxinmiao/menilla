@@ -18,7 +18,7 @@ fn bar_key(id: u32, catalog: &SpellCatalog) -> (i64, u32) {
 }
 
 /// The registrar's form leg (`0x4b27f4`-`0x4b2904`) for `spell_id`, on the stored list `forms`
-/// ([`crate::ui_action::PlayerActions::forms`]): a stance-bar spell (module doc) replacing
+/// ([`super::PlayerActions::forms`]): a stance-bar spell (module doc) replacing
 /// `replaces` takes its place where the list holds it, unsorted, and adds nothing where it does not
 /// (`0x4b2849`-`0x4b2878`); any other is appended unless listed (`0x4b2893`) and the list sorted
 /// (`0x4b28f7`). Whether the list moved, which signals `UPDATE_SHAPESHIFT_FORMS` (`0x4b2904`).
@@ -48,7 +48,7 @@ pub(crate) fn form_learned(
     true
 }
 
-/// A learn's or an unlearn's form leg, kept to apply again ([`crate::ui_action::PlayerActions::form_edits`]).
+/// A learn's or an unlearn's form leg, kept to apply again ([`super::PlayerActions::form_edits`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FormEdit {
     Learned {

@@ -1,8 +1,7 @@
 //! The roster cells a group getter reads, as a borrow of the live state ([`Cells`]) or an owned
 //! copy of them ([`RosterCells`]): the party slots, the raid rows ([`RaidRow`]), the leader cells
-//! and the loot cells. A packet that moves any logs the copy it found
-//! ([`crate::ui_unit::views::ViewLog`]), so a listener reads its own packet's cells
-//! ([`crate::ui_unit::views::ViewStores::roster`]).
+//! and the loot cells. A packet that moves any logs them in a [`super::GroupView`], so a listener
+//! reads its own packet's cells.
 
 use benilla_protocol::messages::{GroupLootInfo, GroupMemberEntry, GROUP_MEMBER_ASSISTANT};
 

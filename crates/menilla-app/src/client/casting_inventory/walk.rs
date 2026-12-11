@@ -73,9 +73,8 @@ fn item_is_whole(fields: &ObjectFields) -> bool {
     !broken && flags & 0x10 == 0
 }
 
-/// The item objects an inventory walk finds by guid, as `0x468460` does: the live ones
-/// ([`Objects`]), or each as of the drain's place
-/// ([`crate::ui_unit::views::ViewStores::item_objects`]).
+/// The item objects an inventory walk finds by guid, as `0x468460` does. The caller supplies
+/// the live [`ObjectWorld`] or the items available at that place in the drain.
 pub(crate) trait ItemObjects {
     /// The object held under `guid`, `None` for none.
     fn object(&self, guid: u64) -> Option<&ObjectFields>;

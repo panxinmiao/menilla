@@ -35,6 +35,17 @@ cargo run --release --locked --no-default-features -p menilla -- --data "/path/t
 
 On Windows, replace the sample data path with one such as `"C:\Games\WoW\Data"`. Cargo builds `menilla-worldview.exe` and `menilla.exe` on Windows.
 
+## Fullscreen performance
+
+Menilla with Myth Engine 0.4.0 on an Apple M5 Pro, tested in Northshire on a live VMaNGOS test realm with VSync and the application frame cap disabled. Frame intervals are measured between consecutive `present()` returns.
+
+| Fullscreen pixels | Presents/s | Mean frame interval | P95 | P99 |
+| --- | ---: | ---: | ---: | ---: |
+| 3024×1898 (native fullscreen) | 256.3 | 3.90 ms | 4.31 ms | 6.01 ms |
+| 1920×1200 | 284.2 | 3.52 ms | 3.91 ms | 4.74 ms |
+
+[Test conditions and per-phase results](docs/MENILLA.md#live-northshire-performance)
+
 ## How Menilla uses Myth
 
 - The `benilla-*` crates read the MPQ patch chain and decode terrain, textures and M2/WMO geometry. They also provide the shared protocol, Lua and FrameXML runtime.

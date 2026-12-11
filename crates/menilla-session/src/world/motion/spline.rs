@@ -17,8 +17,8 @@ pub struct Spline {
     pub grounded: bool,
     /// `SPLINEFLAG_RUNMODE`: the 1.12 client's commit `0x7c6a50` passes it to
     /// `CMovement::SetRunMode` (`0x7c71c0`, from `0x7c6ac2`), so a spline without it sets
-    /// `MOVEFLAG_WALK_MODE`. Only the body we drive reads it ([`crate::player::server_ride`]); a
-    /// creature's gait comes from [`Spline::speed`].
+    /// `MOVEFLAG_WALK_MODE`. The client movement controller reads this for its own body.
+    /// A creature's gait comes from [`Spline::speed`].
     pub run_mode: bool,
     /// The transport of a deck path (`SMSG_MONSTER_MOVE_TRANSPORT`), whose points are deck-local:
     /// sampled into the rider's [`crate::transport::TransportRider`] pose, never terrain-clamped.
@@ -32,8 +32,8 @@ pub struct Spline {
 }
 
 impl Spline {
-    /// Average speed in yd/s (path length over duration); [`crate::creature_anim`] picks Walk or
-    /// Run from it.
+    /// Average speed in yd/s (path length over duration). The creature animation driver uses it
+    /// to pick Walk or Run.
     pub fn speed(&self) -> f32 {
         let length: f32 = self
             .points

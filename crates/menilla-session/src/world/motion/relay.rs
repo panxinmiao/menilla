@@ -117,7 +117,7 @@ impl RelayChain {
     /// The move's fire-time (`0x618c30`); `flags` and `queue_empty` are the mover's state before
     /// it applies (`[esi+0x40]`, `[esi+0x150]`), the create's for its first relay. The fire is
     /// stored at `@0x618dcc`; one at or before the movement clock the last tick stamped is due at
-    /// arrival (`@0x618dd2`, [`super::remote::MoveTick`]).
+    /// arrival (`@0x618dd2`, see [`super::component::fire_due`]).
     pub(super) fn schedule(
         &mut self,
         wire_ms: u32,

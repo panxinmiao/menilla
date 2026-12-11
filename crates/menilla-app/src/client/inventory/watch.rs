@@ -476,8 +476,7 @@ where
     }
 
     /// The runs of one block's notify on `guid` ([`Notified`]), `fields` the
-    /// store now, each with its watch's place in the notify pass
-    /// ([`crate::field_watch::in_watch_order`]): the item type watchers `0x5d9360` registers
+    /// store now, in notify-pass order. The item type watchers `0x5d9360` registers
     /// (`0x468070`) and the visible-item ones of `0x5e2510`, on the type list; the inventory
     /// watcher `0x5dd8a0` registers, then the seat watchers `0x4f8cc0` and `0x4f932a` register, on
     /// the player and on each cached bag (`0x467e70`), on the object's own, in that order at one

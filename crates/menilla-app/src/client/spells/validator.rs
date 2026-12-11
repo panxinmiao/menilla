@@ -2,8 +2,9 @@
 //! The requirement validator `0x6094f0`: the press-time gates `TryCast 0x6e4b60` runs between
 //! the target bind and the commit, plus the range compare `IsTargetInRange 0x6e47b0` that
 //! `CanTargetUnit 0x6e4440` runs before it. Pure predicates answering the reference's reason codes,
-//! called by [`super::cast_send`]'s ladder in its order: the cooldown and power rungs there, the
-//! rest through [`caster_refusal`]. Only `TryCast` reaches `0x6094f0`, never the greying walk
+//! called in ladder order by [`super::state::SpellState::attempt_after_pick`]. It handles the
+//! cooldown and power rungs directly and calls [`caster_refusal`] for the rest. Only `TryCast`
+//! reaches `0x6094f0`, never the greying walk
 //! `0x6e3d60`.
 
 use super::SpellModifiers;

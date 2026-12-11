@@ -15,7 +15,8 @@ use super::select::{self, base_candidates, playback_rate, ready_anim, Mode, DEAT
 use super::transplant_up;
 use super::{find_resolved, move_flags, AnimDriver, CastHold, MovementState, Wielded};
 
-/// The per-frame facts the mode machine reads, computed by [`super::drive_animations`] first.
+/// The per-frame facts the mode machine reads, computed first by
+/// [`super::driver::run_ground_frame_with_sheath`].
 #[derive(Clone, Copy)]
 pub(crate) struct Frame<'a> {
     pub(crate) entity: Entity,
@@ -31,7 +32,7 @@ pub(crate) struct Frame<'a> {
     pub(crate) airborne_frozen: bool,
     pub(crate) auto_repeat: bool,
     pub(crate) cast_hold: Option<&'a CastHold>,
-    /// The head state kit's id while it pins this stationary unit ([`super::StateKitPins`]).
+    /// The head state kit's id while it pins this stationary unit ([`AnimDriver::set_aura_state`]).
     pub(crate) kit_pin: Option<u16>,
     pub(crate) wielded: Option<&'a Wielded>,
     pub(crate) store: Option<&'a ObjectStore>,

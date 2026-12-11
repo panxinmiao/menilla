@@ -261,11 +261,11 @@ pub(crate) struct PlayerActions {
     /// player's arrival learns one spell at a time (`0x5dea8b`-`0x5deab9`).
     pub initial: Vec<u32>,
     /// `[0xb71108]` (count `[0xb71104]`): the form bar's spells in bar order, which the registrar
-    /// grows one learn at a time and the book's reset empties ([`crate::ui_shapeshift`]).
+    /// grows one learn at a time and the book's reset empties. See [`forms::form_learned`].
     pub forms: Vec<u32>,
     /// The form-list edits since our latest create, while its arrival waits on the arrival lane:
     /// the reference's arrival runs inside the create's packet, ahead of every later learn, so the
-    /// arrival's replay applies these after its own ([`crate::ui_world_enter`]).
+    /// arrival's replay applies these after its own ([`net::arrival_form_edits`]).
     pub form_edits: Option<Vec<forms::FormEdit>>,
 }
 

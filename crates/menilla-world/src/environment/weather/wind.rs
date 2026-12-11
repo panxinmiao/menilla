@@ -56,7 +56,8 @@ const WIND_WINDOW_S: f32 = 0.149;
 
 impl WeatherWind {
     /// `pos` is the player's feet, `facing` their aim (the heading below 1 yd/s), `live_speed`
-    /// their commanded planar speed ([`crate::view::Viewer::planar_speed`], `mgr+0x7c`).
+    /// their commanded planar speed
+    /// ([`crate::atmosphere::AtmosphereWind::planar_speed`], `mgr+0x7c`).
     pub(super) fn update(&mut self, pos: Vec3, facing: Vec3, live_speed: f32, dt: f32) {
         if dt <= 0.0 {
             return;

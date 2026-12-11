@@ -273,7 +273,7 @@ fn pet_error_key(reason: u8, spell: Option<&SpellDisplay>) -> Option<&'static st
     })
 }
 
-/// The argument arms' inputs: the wire's argument word ([`super::CastFail::arg`]) and the DBC
+/// The argument arms' inputs: the wire's `arg` word and the DBC
 /// name tables; an arm whose table is missing declines.
 #[derive(Default, Clone, Copy)]
 pub(super) struct FailArgs<'a> {
@@ -286,8 +286,8 @@ pub(super) struct FailArgs<'a> {
     pub(super) mechanics: Option<&'a SpellMechanicCatalog>,
     /// `SpellShapeshiftForm.dbc` (`0xc0d76c`), for `0x56`, keyed by form id.
     pub(super) forms: Option<&'a HashMap<u32, ShapeshiftForm>>,
-    /// The name a world arm found ([`super::cast_lines`]): the subclass for `0x19`-`0x1b`
-    /// (`0x6e1db7`), the projectile for `0x31` (`0x6e1e54`), the item for `0x5c` and `0x78`
+    /// [`super::ClientHost::show_cast_failure`] resolves the subclass name for `0x19`-`0x1b`
+    /// (`0x6e1db7`), the projectile for `0x31` (`0x6e1e54`), and the item for `0x5c` and `0x78`
     /// (`0x6e1e7f`).
     pub(super) found: Option<&'a str>,
     /// The item-cache callback `0x6e29b0`, which formats the plain key, never the `_PET` one.

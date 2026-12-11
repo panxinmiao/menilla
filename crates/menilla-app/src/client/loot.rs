@@ -776,7 +776,8 @@ impl LootState {
         (!self.item_unlocks.is_empty()).then(|| self.item_unlocks.remove(0))
     }
 
-    /// The open loot's guid; the chest lid watcher in [`crate::go_anim`] reads it too.
+    /// The open loot's guid. [`super::NativeSession::present_gameobject_animations`] uses it
+    /// for the chest lid.
     pub(crate) fn source(&self) -> Option<u64> {
         self.window.source
     }

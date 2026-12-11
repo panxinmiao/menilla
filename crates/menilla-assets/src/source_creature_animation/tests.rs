@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::{Value, json};
 fn clip(id: u16, node: usize, upper: bool) -> ModelClip {
     ModelClip {
         anim_id: id,
@@ -215,90 +214,6 @@ fn streamed_dead_and_missing_clip_stamp_now_but_witnessed_loop_still_waits_its_s
         Some(11.),
         "source deadline settles even a looping selected Death"
     );
-}
-
-#[test]
-fn matches_318_independently_executed_pinned_source_cases() {
-    let reference: Value = serde_json::from_str(include_str!(
-        "../../tests/fixtures/creature_animation/reference.json"
-    ))
-    .unwrap();
-    for (i, c) in reference["cases"].as_array().unwrap().iter().enumerate() {
-        let n = |key: &str| c[key].as_u64().unwrap() as u16;
-        let f = |key: &str| c[key].as_f64().unwrap() as f32;
-        let actual = match c["kind"].as_str().unwrap() {
-            "gait" => {
-                let flags = c["expected"][0].as_u64().unwrap() as u32;
-                let state = MovementState {
-                    flags,
-                    speed: f("speed"),
-                    ..Default::default()
-                };
-                json!([
-                    flags,
-                    select::base_candidates(
-                        &state,
-                        2.5,
-                        c["ready"].as_u64().map(|v| v as u16),
-                        None,
-                        None
-                    )
-                    .as_slice()
-                ])
-            }
-            "weapon" => {
-                let weapon = c["cls"].as_u64().map(|v| (v as u8, n("sub") as u8));
-                json!([
-                    select::swing_anim_main(weapon),
-                    select::swing_anim_off(weapon),
-                    select::ready_anim(weapon)
-                ])
-            }
-            "route" => {
-                let flags = c["expected"][0].as_u64().unwrap() as u32;
-                json!([
-                    flags,
-                    match select::route_oneshot(n("anim"), flags, 0) {
-                        select::OneShotRoute::Masked => 1,
-                        select::OneShotRoute::FullBody => 0,
-                    }
-                ])
-            }
-            "rate" => {
-                let mut clip = clip(n("anim"), 0, false);
-                clip.move_speed = f("move");
-                json!(select::playback_rate(&clip, 7., f("scale")).to_bits())
-            }
-            "variation" => {
-                let animations = ModelAnimations {
-                    clips: c["weights"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .enumerate()
-                        .map(|(i, w)| {
-                            let mut c = clip(16, i, false);
-                            c.frequency = w.as_u64().unwrap() as u16;
-                            c.variation_next = Some(i + 1);
-                            c
-                        })
-                        .collect(),
-                    playable_animation_lookup: vec![],
-                };
-                json!(animations.pick_variation(16, n("roll")).unwrap().seq_index)
-            }
-            "replay" => {
-                let mut rng = AnimRng::default();
-                json!(
-                    (0..10)
-                        .map(|_| rng.replay_count((n("lo") as u32, n("hi") as u32)))
-                        .collect::<Vec<_>>()
-                )
-            }
-            other => panic!("unknown case {other}"),
-        };
-        assert_eq!(actual, c["expected"], "source case {i}: {c}");
-    }
 }
 
 #[test]

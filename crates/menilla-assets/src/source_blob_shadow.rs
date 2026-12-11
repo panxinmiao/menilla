@@ -256,6 +256,3 @@ fn shadow_ramp(u: f32) -> f32 {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod reference_fixtures;

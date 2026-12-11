@@ -145,7 +145,7 @@ pub(crate) fn record_notices(
 }
 
 /// The roster as of some place, its cells and its members' records: the roster's now
-/// ([`GroupState::as_of_now`]) or a packet's in the frame ([`crate::ui_unit::views::ViewStores`]).
+/// ([`GroupState::as_of_now`]) or a packet's in the frame ([`super::GroupView::as_of`]).
 #[derive(Clone, Copy)]
 pub(crate) struct GroupAsOf<'a> {
     pub(crate) cells: super::Cells<'a>,
