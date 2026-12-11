@@ -6,7 +6,7 @@ your local World of Warcraft 1.12.1 (build 5875) installation.
 ## Build and run
 
 See the [build requirements](../README.md#build-and-run) for the Rust toolchain,
-the Myth checkout and platform prerequisites. Use a complete `Data` directory
+the Myth dependency and platform prerequisites. Use a complete `Data` directory
 and keep client state and capture output outside the game installation.
 
 On Windows, build both programs and open the offline viewer:

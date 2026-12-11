@@ -16,7 +16,7 @@ too_many_arguments = "allow"
 [workspace.dependencies]
 anyhow = "1.0.102"
 wgpu = "29.0.4"
-myth = { package = "myth-engine", path = "../myth-engine-game-support", default-features = false, features = ["winit", "egui", "driver_pipeline_cache"] }
+myth = { package = "myth-engine", version = "=0.4.0", default-features = false, features = ["winit", "egui", "driver_pipeline_cache"] }
 glam = { version = "0.32.1", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

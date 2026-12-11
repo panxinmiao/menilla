@@ -17,7 +17,7 @@ The shared Web runtime provides asset loading, workers and audio for browser con
 
 You need Rust 1.98.1, a native build toolchain, and the `Data` directory from your own legally obtained 1.12.1 installation. On Windows, use the MSVC build tools. On macOS, install the Xcode command-line tools. On Debian or Ubuntu, install a C toolchain, `pkg-config`, `libasound2-dev` and `libudev-dev`. [Rust toolchain](rust-toolchain.toml)
 
-Place Myth Engine beside Menilla at `../myth-engine-game-support`. Use the public Myth 0.4.0 release commit recorded in `UPSTREAM.json`. While `engine_revision` is unset, this source snapshot is pending validation against the official release. [Myth Engine](https://github.com/panxinmiao/myth) · [Engine and upstream pins](UPSTREAM.json)
+Cargo fetches Myth Engine 0.4.0 from crates.io and uses the versions recorded in `Cargo.lock`. [Myth Engine 0.4.0](https://crates.io/crates/myth-engine/0.4.0)
 
 From the Menilla repository root, start with the offline viewer:
 
@@ -45,7 +45,7 @@ The client and viewer share the same world integration. [Workspace map](docs/MAP
 
 ## Contributing
 
-For a bug report, include your Menilla and Myth revisions, operating system, and steps to reproduce. For a rendering issue, add the GPU, backend, map, position and camera settings. Redact account and realm credentials, and keep original game files out of reports and patches. [Contribution guide](docs/CONTRIBUTING.md)
+For a bug report, include your Menilla revision, Myth version, operating system, and steps to reproduce. For a rendering issue, add the GPU, backend, map, position and camera settings. Redact account and realm credentials, and keep original game files out of reports and patches. [Contribution guide](docs/CONTRIBUTING.md)
 
 ## License and credits
 

@@ -2,7 +2,7 @@
 
 Start with the [build instructions](../README.md#build-and-run) and [workspace map](MAP.md).
 
-- In a bug report, include the Menilla and Myth revisions, operating system,
+- In a bug report, include the Menilla revision, Myth version, operating system,
   executable and reproduction steps. For a rendering issue, add the GPU,
   graphics backend, map, position and camera settings.
 - Keep game-specific behavior in Menilla and general rendering facilities in

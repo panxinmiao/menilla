@@ -43,11 +43,7 @@ jobs:
       - name: Reference tables
         run: python3 scripts/sync-reference.py benilla-re --check
       - name: Shared Rust crates
-        # Cargo resolves every workspace path dependency, even for a single -p.
-        # Limit this disposable checkout to shared crates so forks can test them.
-        run: |
-          sed -i -E 's|^members = .*|members = ["crates/benilla-*"]|; s|^default-members = .*|default-members = ["crates/benilla-ui"]|' Cargo.toml
-          cargo test --workspace --no-fail-fast
+        run: cargo test --locked -p 'benilla-*' --no-fail-fast
 
   native:
     needs: shared
@@ -57,34 +53,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
-    defaults:
-      run:
-        working-directory: menilla
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: menilla
-          persist-credentials: false
-      - name: Read pinned engine revision
-        id: engine
-        shell: bash
-        run: |
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          import re
-          from pathlib import Path
-
-          pins = json.loads(Path("UPSTREAM.json").read_text(encoding="utf-8"))
-          revision = pins["engine_revision"]
-          if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
-              raise SystemExit(f"Set the public Myth {pins['engine_release']} release commit in UPSTREAM.json.")
-          print(f"revision={revision}")
-          PY
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: panxinmiao/myth
-          ref: ${{ steps.engine.outputs.revision }}
-          path: myth-engine-game-support
           persist-credentials: false
       - name: Linux system libraries
         if: runner.os == 'Linux'

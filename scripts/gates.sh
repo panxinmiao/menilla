@@ -6,8 +6,8 @@
 # WOW_DATA picks the install (set and empty: none) and TMPDIR holds the scratch files; the script
 # sets BENILLA_REQUIRE_DATA, BENILLA_ADDON_CORPUS, BENILLA_SKIP_LOG for
 # its gates. BENILLA_RE names the benilla-re checkout the reference gate compares `reference/` with.
-# `.github/workflows/ci.yml` runs the shared checks on every pull request and native tests
-# when a trusted run has access to Myth.
+# `.github/workflows/ci.yml` runs shared checks and native tests on pull requests
+# using the published Myth packages.
 #
 #   scripts/gates.sh
 set -uo pipefail

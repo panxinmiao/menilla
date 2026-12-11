@@ -26,7 +26,7 @@ Benilla baseline and the public Myth release revision.
 - No Survivors skill data, auto attacks, cards, waves, unlocks, accounts or saves.
   Do not depend on `survivors_core`, `survivors_client` or the Game's offline
   `wow_assets_tool` (formerly `wow_import`).
-- Generic engine capability gaps belong in the sibling Myth Engine. WoW schemas,
+- Generic engine capability gaps belong in the Myth Engine project. WoW schemas,
   source behavior and client bindings belong here. Preserve user-owned engine work.
 - Keep MPQs and the installation read-only; write all output to the repo's `out/`
   or an explicit path outside the installation. Never bundle original assets.

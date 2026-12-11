@@ -15,7 +15,7 @@ ENGINE_PACKAGE = re.compile(r"^(?:bevy|avian(?:[23]d)?)(?:[-_]|$)")
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock-only", action="store_true",
-                        help="check Cargo.lock without requiring the sibling Myth checkout")
+                        help="check Cargo.lock without resolving or downloading dependencies")
     args = parser.parse_args()
 
     # Cargo emits a top-level name line for each [[package]], including packages

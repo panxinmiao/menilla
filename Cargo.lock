@@ -2543,6 +2543,8 @@ dependencies = [
 [[package]]
 name = "myth-engine"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fd1b8edfb3d2a32786cd024f9e6130b65cddbe108d66b7b575ef3a24e066a04"
 dependencies = [
  "glam 0.32.1",
  "log",
@@ -2561,6 +2563,8 @@ dependencies = [
 [[package]]
 name = "myth_animation"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d813820251e364bb88c71977388b693d42825a77577ffccc7cec2077046a428c"
 dependencies = [
  "glam 0.32.1",
  "log",
@@ -2574,6 +2578,8 @@ dependencies = [
 [[package]]
 name = "myth_app"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a590eadfaf27e9bcd5744852ce5e05568c69b018255eb57464faf82e98794c32"
 dependencies = [
  "bitflags 2.11.1",
  "console_error_panic_hook",
@@ -2601,6 +2607,8 @@ dependencies = [
 [[package]]
 name = "myth_assets"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "415f68407eb3be79dec5455ef772d9edd45e5db3196055abe7686377db459f1e"
 dependencies = [
  "base64",
  "bytemuck",
@@ -2637,6 +2645,8 @@ dependencies = [
 [[package]]
 name = "myth_core"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0b411b31da28b8536e98451657add48820e5c657f5257a01f3aed4a3efc69cd"
 dependencies = [
  "glam 0.32.1",
  "lasso",
@@ -2649,6 +2659,8 @@ dependencies = [
 [[package]]
 name = "myth_egui"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dde1b6d3bf9f8ce251552ca2589c4f5ba87660f6d24a27de9ea0ea5197c2556"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2665,6 +2677,8 @@ dependencies = [
 [[package]]
 name = "myth_gaussian"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "851bd57800d4f2263ff4176de2c4662d49b6aa3ae88ba0274f65be53acf8e2a9"
 dependencies = [
  "glam 0.32.1",
  "half",
@@ -2680,6 +2694,8 @@ dependencies = [
 [[package]]
 name = "myth_gizmos"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f32857b42825392d469de976dd947d87da2e752f0d69d95d81514bfcc0a531e"
 dependencies = [
  "bytemuck",
  "glam 0.32.1",
@@ -2688,6 +2704,8 @@ dependencies = [
 [[package]]
 name = "myth_macros"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c26abcdaeab95ec66679302b0effbcdbeaa0d9a8cf5a74560f86753e50ce160"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2697,6 +2715,8 @@ dependencies = [
 [[package]]
 name = "myth_render"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf80283b5f713003a3eba120dd238aace683a1ff58fb47af6a1679e434630423"
 dependencies = [
  "bitflags 2.11.1",
  "bumpalo",
@@ -2734,6 +2754,8 @@ dependencies = [
 [[package]]
 name = "myth_resources"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ebbd3f042bca857bc2e8b095217cec9d98cf583de1e4d4918cf90998431e17a5"
 dependencies = [
  "bitflags 2.11.1",
  "bytemuck",
@@ -2758,6 +2780,8 @@ dependencies = [
 [[package]]
 name = "myth_scene"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32b67b5ce124130e7f360d39fdf409636a6633b918c896e1136ce7cb2307857b"
 dependencies = [
  "bitflags 2.11.1",
  "bytemuck",
