@@ -15,8 +15,9 @@ use std::{
         Arc, Mutex, MutexGuard, OnceLock, Weak,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 #[cfg(test)]
 #[path = "collision_cache_tests.rs"]
 mod cache_tests;
